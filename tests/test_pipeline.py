@@ -1,0 +1,311 @@
+"""End-to-end tests of the LangGraph workflow.
+
+Real: LangGraph, SQLite, security layer, ffmpeg conversion, librosa features.
+Stubbed: network download, Whisper and accent models, and the Llama server (scripted replies).
+"""
+import shutil
+import subprocess
+
+import pytest
+
+from accent_agent import pipeline
+from accent_agent.accents import ACCENT_CATEGORIES
+from accent_agent.agents import classification_agent, speech_agent, video_agent
+from accent_agent.agents.reporting_agent import _conflicting_evidence
+from accent_agent.accents import mask_accent_label_mentions
+from accent_agent.database import Database
+from accent_agent.errors import LLMError
+from accent_agent.schemas import (Alternative, Critique, Explanation,
+                                  FailureExplanation, LinguisticAnalysis, LinguisticIndicator)
+from accent_agent.tools.audio import ffmpeg_exe
+from accent_agent.tools.accent_classifier import (
+    _aggregate_probabilities,
+    _cosine_scores_to_probabilities,
+)
+from accent_agent.tools.downloader import DownloadResult
+from accent_agent.tools.transcriber import TranscriptResult
+
+TEXT = ("Good morning everyone, please do the needful and revert back to me today itself. "
+        "I will be out of station next week so kindly share the files only today, isn't it.")
+URL = "https://www.youtube.com/watch?v=abcdefghijk"
+
+
+def test_model_class_probabilities_map_to_supported_accents():
+    scores = _aggregate_probabilities(
+        ["england", "wales", "us", "indian", "newzealand", "malaysia"],
+        [0.20, 0.10, 0.25, 0.30, 0.10, 0.05],
+    )
+    assert sum(scores.values()) == pytest.approx(1.0, abs=0.002)
+    assert scores["British"] == pytest.approx(0.20)
+    assert scores["Welsh"] == pytest.approx(0.10)
+    assert scores["American"] == pytest.approx(0.25)
+    assert scores["Indian"] == pytest.approx(0.30)
+    assert scores["New Zealand"] == pytest.approx(0.10)
+    assert scores["Malaysian"] == pytest.approx(0.05)
+
+
+def test_cosine_scores_are_scaled_before_normalization():
+    probabilities = _cosine_scores_to_probabilities([0.42, 0.30, 0.15, 0.10])
+    assert sum(probabilities) == pytest.approx(1.0)
+    assert probabilities[0] > 0.5
+    assert probabilities[0] > probabilities[1] > probabilities[2]
+
+
+def test_conflicting_evidence_uses_transcript_grounded_alternatives():
+    state = {
+        "linguistic": {
+            "indicators": [
+                {
+                    "evidence": "isn't it",
+                    "associated_accents": ["Indian", "British"],
+                    "strength": "moderate",
+                }
+            ]
+        },
+        "lexicon_hits": [
+            {"accent": "Irish", "note": "a regional phrase", "count": 1}
+        ],
+    }
+
+    evidence = _conflicting_evidence(state, "Indian")
+
+    assert len(evidence) == 2
+    assert "isn't it" in evidence[0] and "British English" in evidence[0]
+    assert "Irish English" in evidence[1]
+
+
+def test_explicit_accent_claims_are_masked():
+    text = "I have an Indian accent, but my friend says the accent is British."
+    assert mask_accent_label_mentions(text) == (
+        "I have an [accent label omitted], but my friend says the [accent label omitted]."
+    )
+
+
+class FakeLLM:
+    def __init__(self, verdicts=("accept",), down_at=None, conf=0.82, alternative_confidence=0.1):
+        self.verdicts, self.down_at, self.conf = list(verdicts), down_at, conf
+        self.alternative_confidence = alternative_confidence
+        self.calls = []
+
+    def chat_json(self, system, user, model_cls, temperature=None):
+        name = model_cls.__name__
+        self.calls.append(name)
+        if self.down_at == name:
+            raise LLMError("Ollama is down")
+        if name == "LinguisticAnalysis":
+            return LinguisticAnalysis(
+                indicators=[LinguisticIndicator(category="regional_phrase", evidence="do the needful", associated_accents=["Indian English"], strength="strong"),
+                            LinguisticIndicator(category="vocabulary", evidence="a phrase that is not in the transcript", associated_accents=["Irish"], strength="strong")],
+                summary="Indian English phrasing.")
+        if name == "Critique":
+            verdict = self.verdicts.pop(0) if len(self.verdicts) > 1 else self.verdicts[0]
+            return Critique(verdict=verdict, conflicting_evidence=[], alternatives=[Alternative(accent="British", confidence=self.alternative_confidence, rationale="some overlap")],
+                            adjusted_confidence=self.conf, feedback_for_classifier="Re-check the lexical markers." if verdict == "revise" else "")
+        if name == "Explanation":
+            return Explanation(
+                summary="Because of the phrases.",
+                conclusion="The sound and words support this match, but the result is still a model comparison.",
+                caveats=["Short clip"],
+            )
+        if name == "FailureExplanation":
+            return FailureExplanation(explanation="Something failed, plainly.", suggestions=["Try another video"])
+        raise AssertionError(name)
+
+
+@pytest.fixture()
+def stubs(monkeypatch, speech_like_wav):
+    def fake_download(validated, workdir, settings):
+        workdir.mkdir(parents=True, exist_ok=True)
+        dst = workdir / "media.wav"
+        shutil.copy(speech_like_wav, dst)
+        return DownloadResult(dst, "Demo clip", 4.0, validated.kind)
+
+    monkeypatch.setattr(video_agent, "download_media", fake_download)
+    scores = {accent: 0.0 for accent in ACCENT_CATEGORIES}
+    scores.update({
+        "American": 0.02, "British": 0.04, "Scottish": 0.01, "Irish": 0.01,
+        "Australian": 0.02, "Canadian": 0.02, "Indian": 0.82,
+        "South African": 0.01, "Other": 0.05,
+    })
+    monkeypatch.setattr(
+        classification_agent,
+        "predict_accent",
+        lambda audio_path, model_dir: ("Indian", 0.82, scores, {"indian": 0.82, "england": 0.1, "us": 0.08}),
+    )
+    monkeypatch.setattr(speech_agent, "transcribe",
+                        lambda wav, s, english_only=True: TranscriptResult("en", 0.99, TEXT, [{"start": 0.0, "end": 3.5, "text": TEXT}]))
+
+
+def run(settings, llm, url=URL, uploaded_file=None):
+    updates = []
+    final = pipeline.run_analysis(url, settings=settings, llm=llm,
+                                  on_update=lambda n, d: updates.append(n), uploaded_file=uploaded_file)
+    return final, updates
+
+
+def test_happy_path(settings, stubs):
+    llm = FakeLLM()
+    final, nodes = run(settings, llm)
+    rep = final["report"]
+    assert rep["status"] == "completed" and rep["detected_accent"] == "Indian"
+    assert "Classification" not in llm.calls
+    assert rep["metadata"]["validation_status"] == "validated" and rep["metadata"]["attempts"] == 1
+    assert nodes == ["video_processing", "speech_to_text", "linguistic_analysis", "accent_classification", "critic_validation", "reporting"]
+    types = {e["type"] for e in rep["supporting_evidence"]}
+    assert {"linguistic", "lexical", "acoustic"} <= types
+    assert "reasoning" not in types
+    assert rep["evidence_basis"] == "both acoustic and linguistic evidence"
+    assert rep["explanation"]["summary"] == "Because of the phrases."
+    assert "ECAPA" not in rep["explanation"]["summary"]
+    assert rep["confidence"] == pytest.approx(0.82)
+    assert len(rep["class_scores"]) == len(ACCENT_CATEGORIES)
+    assert len(rep["acoustic_evidence"]) == 1
+    assert rep["linguistic_evidence"]
+    assert rep["quality_and_limitations"]
+    assert all("not in the transcript" not in e["evidence"] for e in rep["supporting_evidence"])      # hallucinated quote dropped
+    assert all("Speaking pace" not in e["evidence"] for e in rep["supporting_evidence"])
+    assert any("discarded" in w for w in rep["warnings"])
+    assert rep["alternatives"][0]["accent"] == "Other"
+    assert rep["alternatives"][0]["confidence"] == pytest.approx(rep["class_scores"]["Other"])
+    assert "model" in rep["alternatives"][0]["rationale"]
+    for heading in (
+        "## Final Result",
+        "## Simple Explanation",
+        "## Supporting Evidence",
+        "## Conflicting Evidence",
+        "## Alternative Accents",
+        "## Quality and Limitations",
+        "## Final Conclusion",
+    ):
+        assert heading in final["report_markdown"]
+    assert "Accent Analysis Report" in final["report_markdown"]
+    db = Database(settings.database_path)
+    row = db.list_runs()[0]
+    assert row["status"] == "completed" and row["detected_accent"] == "Indian"
+    bundle = db.get_run_bundle(final["run_id"])
+    assert bundle["transcript"]["text"] == TEXT and len(bundle["events"]) >= 8
+
+
+def test_critic_does_not_rerun_deterministic_model(settings, stubs):
+    final, nodes = run(settings, FakeLLM(verdicts=("revise",)))
+    assert nodes.count("accent_classification") == 1
+    assert nodes.count("critic_validation") == 1
+    assert final["report"]["metadata"]["attempts"] == 1
+    assert final["report"]["metadata"]["validation_status"] == "validated"
+    assert final["report"]["reviewer_verdict"] == "revise"
+
+
+def test_critic_cannot_lower_classifier_confidence(settings, stubs):
+    final, nodes = run(settings, FakeLLM(conf=0.3))
+    assert nodes.count("accent_classification") == 1
+    assert final["report"]["confidence"] == pytest.approx(0.82)
+    assert final["report"]["metadata"]["validation_status"] == "validated"
+
+
+def test_diffuse_model_scores_are_not_penalized_or_overridden_by_critic(settings, stubs, monkeypatch):
+    from accent_agent.accents import ACCENT_CATEGORIES
+
+    competing_score = 0.9 / (len(ACCENT_CATEGORIES) - 1)
+    scores = {
+        accent: 0.1 if accent == "American" else competing_score
+        for accent in ACCENT_CATEGORIES
+    }
+    monkeypatch.setattr(
+        classification_agent,
+        "predict_accent",
+        lambda audio_path, model_dir: ("American", 0.1, scores, {"us": 0.1}),
+    )
+    final, _ = run(settings, FakeLLM(conf=0.01, alternative_confidence=0.8))
+    report = final["report"]
+    assert report["confidence"] == pytest.approx(0.1)
+    assert report["metadata"]["validation_status"] == "unvalidated"
+    assert report["reliability_level"] == "Uncertain"
+    assert "below the 55% validation threshold" in report["metadata"]["validation_reason"]
+    assert all(item["confidence"] == pytest.approx(scores[item["accent"]])
+               for item in report["alternatives"])
+    assert len(report["alternatives"]) == 3
+    assert all("model" in item["rationale"] for item in report["alternatives"])
+    assert "Indian English" in report["conflicting_evidence_summary"]
+
+
+def test_uploaded_audio_uses_local_media_pipeline(settings, stubs, speech_like_wav):
+    mp3_path = speech_like_wav.with_suffix(".mp3")
+    ffmpeg = ffmpeg_exe()
+    assert ffmpeg
+    subprocess.run([ffmpeg, "-y", "-i", str(speech_like_wav), str(mp3_path)],
+                   check=True, capture_output=True)
+    final, nodes = run(
+        settings,
+        FakeLLM(),
+        url=None,
+        uploaded_file=("sample.mp3", mp3_path.read_bytes()),
+    )
+    assert final["report"]["status"] == "completed"
+    assert final["report"]["metadata"]["url"] == "Uploaded: sample.mp3"
+    assert final["media_kind"] == "upload"
+    assert nodes == ["video_processing", "speech_to_text", "linguistic_analysis", "accent_classification", "critic_validation", "reporting"]
+
+
+def test_unsupported_uploaded_file_fails_clearly(settings, stubs):
+    final, nodes = run(settings, FakeLLM(), url=None, uploaded_file=("notes.txt", b"not media"))
+    assert nodes[:2] == ["video_processing", "error_handler"]
+    assert final["report"]["error"]["code"] == "INVALID_UPLOAD"
+
+
+def test_invalid_url_goes_to_error_handler(settings, stubs):
+    final, nodes = run(settings, FakeLLM(), url="http://localhost/x.mp4")
+    assert nodes == ["video_processing", "error_handler", "reporting"]
+    rep = final["report"]
+    assert rep["status"] == "failed" and rep["error"]["code"] == "INVALID_URL"
+    assert rep["explanation"]["suggestions"]
+    assert Database(settings.database_path).list_runs()[0]["status"] == "failed"
+
+
+def test_non_english_branch(settings, stubs, monkeypatch):
+    monkeypatch.setattr(speech_agent, "transcribe", lambda w, s, english_only=True: TranscriptResult("fr", 0.97))
+    final, nodes = run(settings, FakeLLM())
+    assert nodes == ["video_processing", "speech_to_text", "error_handler", "reporting"]
+    assert final["report"]["error"]["code"] == "NON_ENGLISH"
+
+
+def test_llm_down_midway_keeps_partial_result(settings, stubs):
+    final, nodes = run(settings, FakeLLM(down_at="Critique"))
+    rep = final["report"]
+    assert nodes[-2:] == ["error_handler", "reporting"]
+    assert rep["status"] == "failed" and rep["error"]["code"] == "LLM_UNAVAILABLE"
+    assert rep["partial_result"]["predicted_accent"] == "Indian"
+    assert any("Ollama" in s for s in rep["explanation"]["suggestions"])
+
+
+def test_explanation_uses_local_llm(settings, stubs):
+    llm = FakeLLM()
+    final, _ = run(settings, llm)
+    rep = final["report"]
+    assert rep["status"] == "completed"
+    assert "Explanation" in llm.calls
+    assert rep["explanation"]["summary"] == "Because of the phrases."
+
+
+def test_explainer_failure_uses_plain_fallback(settings, stubs):
+    final, _ = run(settings, FakeLLM(down_at="Explanation"))
+    report = final["report"]
+    assert report["status"] == "completed"
+    assert "plain-language fallback" in " ".join(report["warnings"])
+    assert report["explanation"]["summary"].startswith("The closest match is Indian English")
+
+
+def test_download_failure(settings, monkeypatch):
+    from accent_agent.errors import DownloadError
+
+    def boom(*a, **k):
+        raise DownloadError("Video unavailable")
+
+    monkeypatch.setattr(video_agent, "download_media", boom)
+    final, nodes = run(settings, FakeLLM())
+    assert final["report"]["error"]["code"] == "DOWNLOAD_FAILED" and "error_handler" in nodes
+
+
+def test_unexpected_exception_is_contained(settings, stubs, monkeypatch):
+    monkeypatch.setattr(speech_agent, "transcribe", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("kaboom")))
+    final, _ = run(settings, FakeLLM())
+    assert final["report"]["error"]["code"] == "UNEXPECTED_ERROR"

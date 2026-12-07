@@ -1,0 +1,90 @@
+flowchart TD
+    USER([User]) -->|"Publicly accessible video URL<br/>YouTube, Loom or direct MP4"| INPUT["Input: video URL"]
+    INPUT --> V1
+
+    subgraph ORCH["LangGraph orchestration - shared structured state passed between agents"]
+
+        subgraph AG1["Agent 1: Video Processing Agent"]
+            V1["Validate URL"] --> V1D{"URL valid and<br/>accessible?"}
+            V1D -->|Yes| V2["Download media"]
+            V2 --> V3["Extract audio"]
+            V3 --> V4["Convert audio format"]
+        end
+
+        subgraph AG2["Agent 2: Speech-to-Text Agent"]
+            S1["Convert audio into text"] --> S2["Generate timestamps"]
+            S2 --> S3["Detect spoken language"]
+            S3 --> S3D{"English speech<br/>detected?"}
+        end
+
+        subgraph AG3["Agent 3: Linguistic Analysis Agent"]
+            L1["Analyze vocabulary,<br/>grammar and regional phrases"] --> L2["Extract linguistic indicators<br/>associated with specific accents"]
+        end
+
+        subgraph AG4["Agent 4: Accent Classification Agent"]
+            C1["Analyze audio and<br/>transcript features"] --> C2["Predict most likely accent"]
+            C2 --> C3["Generate confidence scores"]
+        end
+
+        subgraph AG5["Agent 5: Critic / Validation Agent"]
+            R1["Review classification results"] --> R2["Identify conflicting evidence"]
+            R2 --> R3["Suggest alternative<br/>accent hypotheses"]
+            R3 --> R4["Refine confidence scores"]
+            R4 --> R5{"Prediction validated?<br/>evidence consistent and<br/>confidence acceptable"}
+        end
+
+        subgraph AG6["Agent 6: Reporting Agent"]
+            P1["Consolidate results<br/>from all agents"] --> P2["Generate final<br/>explainable report"]
+            P2 --> P3["Summarize confidence, evidence<br/>and alternative predictions"]
+        end
+
+        V4 --> S1
+        S3D -->|Yes| L1
+        L2 --> C1
+        C3 --> R1
+        R5 -->|"Yes: validated"| P1
+        R5 -->|"No: uncertain or conflicting<br/>retry loop: max MAX_CLASSIFICATION_RETRIES, default 2"| C1
+
+        ERR["Failure and uncertainty handling<br/>through agent collaboration"]
+    end
+
+    V1D -->|No| ERR
+    S3D -->|"No: non-English or no speech"| ERR
+    V2 -.->|"download or extraction failure"| ERR
+    S1 -.->|"transcription failure"| ERR
+    ERR --> P1
+
+    OLLAMA[["Local Ollama Llama LLM"]]
+    L1 <-.->|"LLM reasoning"| OLLAMA
+    C2 <-.->|"LLM reasoning"| OLLAMA
+    R3 <-.->|"LLM reasoning"| OLLAMA
+    P2 <-.->|"LLM reasoning"| OLLAMA
+
+    DB[("SQLite database<br/>runs, agent events, transcripts<br/>(implementation addition)")]
+    ORCH -.->|"trace events, transcript, final report"| DB
+
+    P3 --> OUTPUT
+
+    subgraph OUT["Output: structured accent analysis report"]
+        OUTPUT["Detected accent"]
+        O2["Confidence score"]
+        O3["Supporting evidence"]
+        O4["Alternative accent hypotheses<br/>if applicable"]
+        O5["Explanation of final prediction"]
+        OUTPUT --- O2 --- O3 --- O4 --- O5
+    end
+
+    O5 --> USER_OUT([User receives report])
+
+    classDef documented fill:#EEEDFE,stroke:#534AB7,color:#26215C
+    classDef decision fill:#FAEEDA,stroke:#854F0B,color:#412402
+    classDef llm fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+    classDef io fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+    classDef err fill:#FCEBEB,stroke:#A32D2D,color:#501313
+
+    class V1,V2,V3,V4,S1,S2,S3,L1,L2,C1,C2,C3,R1,R2,R3,R4,P1,P2,P3 documented
+    class V1D,S3D,R5 decision
+    class OLLAMA llm
+    class USER,INPUT,OUTPUT,O2,O3,O4,O5,USER_OUT io
+    class ERR err
+    class DB io
