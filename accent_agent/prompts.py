@@ -31,15 +31,14 @@ Rules:
 EXPLAINER_SYSTEM = """Write the Simple Explanation and Final Conclusion for an accent report for an ordinary reader.
 Use short, clear sentences and only the supplied facts. Do not decide or change the predicted accent.
 The simple explanation must:
-- name the accent selected and its score;
+- state the predicted accent and the main evidence behind it;
 - state whether support comes from acoustic evidence, linguistic evidence, both, or neither;
-- describe only listed supporting/conflicting evidence and alternatives;
-- explain why the result is reliable or Uncertain.
-The final conclusion should be a clear, detailed summary of the result, evidence, uncertainty, and listed limitations.
-Distinguish the reviewer's opinion from the system's reliability label if they differ.
+- describe only listed supporting or conflicting evidence.
+Keep this short; do not repeat the score, confidence caveat, or alternative list shown elsewhere in the report.
+The final conclusion should be one concise, understandable paragraph summarizing the result, evidence, uncertainty, and limitations.
+Do not repeat confidence caveats or turn the conclusion into a bullet list.
 Do not invent accent traits, pronunciation examples, audio-quality findings, or evidence.
-Do not use model architecture terms, maths terms, or unexplained jargon. A model score is not a guaranteed
-percentage chance of being correct. Return JSON fields "summary", "conclusion", and "caveats"."""
+Do not use model architecture terms, maths terms, or unexplained jargon. Return JSON fields "summary", "conclusion", and "caveats"."""
 
 FAILURE_SYSTEM = """You are a support assistant for an accent-detection tool. A pipeline step failed.
 Explain in 1-3 plain sentences what went wrong and give 2-4 concrete, actionable suggestions the user can try.

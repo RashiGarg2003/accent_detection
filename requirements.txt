@@ -22,4 +22,5 @@ numpy>=1.26
 requests>=2.31
 pandas>=2.0
 plotly>=5.18
+reportlab>=4.0
 python-dotenv>=1.0

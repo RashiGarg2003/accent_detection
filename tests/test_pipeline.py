@@ -161,9 +161,17 @@ def test_happy_path(settings, stubs):
     assert len(rep["class_scores"]) == len(ACCENT_CATEGORIES)
     assert len(rep["acoustic_evidence"]) == 1
     assert rep["linguistic_evidence"]
+    for evidence in rep["supporting_evidence"]:
+        assert {
+            "detected_feature",
+            "observed_value",
+            "how_it_supports",
+            "evidence_strength",
+        } <= evidence.keys()
+    assert "embedding-level" in rep["acoustic_evidence"][0]["how_it_supports"]
     assert rep["quality_and_limitations"]
-    assert all("not in the transcript" not in e["evidence"] for e in rep["supporting_evidence"])      # hallucinated quote dropped
-    assert all("Speaking pace" not in e["evidence"] for e in rep["supporting_evidence"])
+    assert all("not in the transcript" not in e["observed_value"] for e in rep["supporting_evidence"])      # hallucinated quote dropped
+    assert all("Speaking pace" not in e["observed_value"] for e in rep["supporting_evidence"])
     assert any("discarded" in w for w in rep["warnings"])
     assert rep["alternatives"][0]["accent"] == "Other"
     assert rep["alternatives"][0]["confidence"] == pytest.approx(rep["class_scores"]["Other"])
@@ -291,7 +299,8 @@ def test_explainer_failure_uses_plain_fallback(settings, stubs):
     report = final["report"]
     assert report["status"] == "completed"
     assert "plain-language fallback" in " ".join(report["warnings"])
-    assert report["explanation"]["summary"].startswith("The closest match is Indian English")
+    assert "Indian English" in report["explanation"]["summary"]
+    assert "both acoustic and linguistic evidence" in report["explanation"]["summary"]
 
 
 def test_download_failure(settings, monkeypatch):

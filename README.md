@@ -54,7 +54,8 @@ reduced by heuristic caps or LLM-generated estimates. Competing matches and thei
 The explanation and conclusion are written by the local Llama from structured findings, with instructions to avoid jargon and
 unsupported claims. The report separates acoustic and linguistic evidence, conflicts, alternatives, quality limitations,
 and the final conclusion. An interactive score chart shows every accent class; raw scores and model details are tucked
-inside Technical Details. Unvalidated or close-score results are labeled **Uncertain**. Its 16 native classes are mapped
+inside Technical Details. A complete PDF report includes the graph, transcript, and technical details.
+Unvalidated or close-score results are labeled **Uncertain**. Its 16 native classes are mapped
 to the app's accent categories, with unsupported labels grouped under
 **Other**. The predicted accent comes from model scores on the audio, not from an LLM.
 

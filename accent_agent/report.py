@@ -6,7 +6,12 @@ import json
 
 def _evidence_list(items: list[dict]) -> list[str]:
     return [
-        f"- **{item['evidence']}** {item['detail']}"
+        (
+            f"- **Detected feature:** {item.get('detected_feature', item.get('type', 'Evidence'))}; "
+            f"**Observed value / example:** {item.get('observed_value', item.get('evidence', ''))}; "
+            f"**How it supports the result:** {item.get('how_it_supports', item.get('detail', ''))}; "
+            f"**Evidence strength:** {item.get('evidence_strength', 'Not rated')}."
+        )
         for item in items
     ] or ["- No reliable evidence of this type was found."]
 
@@ -32,6 +37,10 @@ def render_markdown(report: dict) -> str:
             f"**Confidence score:** {report['confidence']:.1%} model score",
             f"**Reliability level:** {report.get('reliability_level', report.get('confidence_level', 'Unknown'))}",
             "",
+            "## Confidence Explanation",
+            "",
+            report.get("confidence_explanation", ""),
+            "",
             "## Simple Explanation",
             "",
             report.get("explanation", {}).get("summary", ""),
@@ -54,7 +63,7 @@ def render_markdown(report: dict) -> str:
             "",
         ]
         md += [
-            f"- **{item['accent']} English** — {item['confidence']:.1%} model score. {item['rationale']}"
+            f"- **{item['accent']} English** — {item['confidence']:.1%} model score"
             for item in report.get("alternatives", [])
         ] or ["- No alternative accent scores were available."]
         md += ["", "## Quality and Limitations", ""]
@@ -65,8 +74,6 @@ def render_markdown(report: dict) -> str:
             "",
             report.get("explanation", {}).get("conclusion", report.get("explanation", {}).get("summary", "")),
         ]
-        for caveat in report.get("explanation", {}).get("caveats", []):
-            md.append(f"- {caveat}")
 
         technical = {
             "validation_status": meta.get("validation_status"),
@@ -75,6 +82,7 @@ def render_markdown(report: dict) -> str:
             "reviewer_verdict": report.get("reviewer_verdict"),
             "class_scores": report.get("class_scores", {}),
             "model_label_scores": report.get("model_label_scores", {}),
+            "audio_features": report.get("audio_features", {}),
             "metadata": meta,
         }
         md += [

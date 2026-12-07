@@ -15,6 +15,7 @@ from accent_agent.accents import ACCENT_CATEGORIES  # noqa: E402
 from accent_agent.config import get_settings  # noqa: E402
 from accent_agent.database import Database  # noqa: E402
 from accent_agent.health import check_all  # noqa: E402
+from accent_agent.pdf_report import build_complete_report_pdf  # noqa: E402
 from accent_agent.pipeline import SUPPORTED_UPLOAD_EXTENSIONS, run_analysis  # noqa: E402
 
 st.set_page_config(page_title="Accent Detection Agent", page_icon="🎙️", layout="wide")
@@ -63,11 +64,12 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
             c2.metric("Confidence score", f"{report['confidence']:.0%}")
             c3.metric("Reliability level", reliability)
             if is_uncertain:
-                st.warning(meta.get("validation_reason") or "The score is low or competing accent scores are close.")
+                st.warning("Uncertain")
             else:
-                st.success("The score and separation from the next accent met the validation checks.")
+                st.success("Validated")
             st.progress(float(report["confidence"]))
-            st.caption("This is a model score, not a guaranteed chance of being correct.")
+            st.markdown("**Confidence Explanation**")
+            st.write(report.get("confidence_explanation", ""))
 
         st.subheader("Simple Explanation")
         with st.container(border=True):
@@ -88,17 +90,30 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
                 st.markdown("#### Acoustic evidence")
                 if acoustic_evidence:
                     for item in acoustic_evidence:
-                        st.markdown(f"- **{item['evidence']}**")
-                        st.caption(item["detail"])
+                        st.markdown(f"**{item.get('detected_feature', 'Acoustic feature')}**")
+                        st.write(f"Observed value: {item.get('observed_value', item.get('evidence', ''))}")
+                        st.write(f"How it supports the result: {item.get('how_it_supports', item.get('detail', ''))}")
+                        st.write(f"Evidence strength: {item.get('evidence_strength', 'Not rated')}")
                 else:
-                    st.write("No reliable acoustic evidence was available.")
+                    st.write(
+                        "Detailed pronunciation features are unavailable. ECAPA provides an embedding-level "
+                        "similarity, not specific vowel, rhythm, or intonation observations."
+                    )
         with linguistic_col:
             with st.container(border=True):
                 st.markdown("#### Linguistic evidence")
                 if linguistic_evidence:
                     for item in linguistic_evidence:
-                        st.markdown(f"- **{item['evidence']}**")
-                        st.caption(item["detail"])
+                        st.markdown(f"**{item.get('detected_feature', 'Linguistic feature')}**")
+                        st.write(
+                            f"Transcript example / observed value: "
+                            f"{item.get('observed_value', item.get('evidence', ''))}"
+                        )
+                        st.write(
+                            f"How it supports the result: "
+                            f"{item.get('how_it_supports', item.get('detail', ''))}"
+                        )
+                        st.write(f"Evidence strength: {item.get('evidence_strength', 'Not rated')}")
                 else:
                     st.write("No reliable linguistic evidence was found.")
 
@@ -121,7 +136,6 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
                         st.caption(f"Alternative #{index}")
                         st.markdown(f"**{item['accent']} English**")
                         st.metric("Model score", f"{item['confidence']:.1%}")
-                        st.caption(item.get("rationale", "Next-highest score in the model output."))
         else:
             st.write("No alternative scores were available.")
 
@@ -134,33 +148,42 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
         )
         if score_rows:
             ranked_alternatives = {item["accent"] for item in alternatives[:3]}
-            colors = [
-                "#C2410C" if accent == report["detected_accent"]
-                else ("#2563EB" if accent in ranked_alternatives else "#CBD5E1")
-                for accent, _ in score_rows
-            ]
             labels = [accent for accent, _ in score_rows]
-            values = [float(score) * 100 for _, score in score_rows]
-            chart = plotly_go.Figure(plotly_go.Bar(
-                x=values,
-                y=labels,
-                orientation="h",
-                marker_color=colors,
-                text=[f"{score:.1%}" for _, score in score_rows],
-                textposition="outside",
-                cliponaxis=False,
-                hovertemplate="%{y}: %{x:.2f}%<extra></extra>",
-            ))
+            groups = (
+                ("Predicted accent", [row for row in score_rows if row[0] == report["detected_accent"]], "#C2410C"),
+                ("Top three alternatives", [row for row in score_rows if row[0] in ranked_alternatives], "#2563EB"),
+                ("Other accent classes", [
+                    row for row in score_rows
+                    if row[0] != report["detected_accent"] and row[0] not in ranked_alternatives
+                ], "#CBD5E1"),
+            )
+            chart = plotly_go.Figure()
+            for label, group_rows, color in groups:
+                if group_rows:
+                    chart.add_trace(plotly_go.Bar(
+                        x=[float(score) * 100 for _, score in group_rows],
+                        y=[accent for accent, _ in group_rows],
+                        orientation="h",
+                        name=label,
+                        marker_color=color,
+                        text=[f"{score:.1%}" for _, score in group_rows],
+                        textposition="outside",
+                        cliponaxis=False,
+                        hovertemplate="%{y}: %{x:.2f}%<extra></extra>",
+                    ))
             chart.update_layout(
                 height=max(420, len(score_rows) * 27),
                 margin=dict(l=12, r=55, t=8, b=35),
                 xaxis_title="Model score (%)",
-                xaxis=dict(range=[0, max(10, max(values, default=0) * 1.25)]),
+                xaxis=dict(range=[
+                    0,
+                    max(10, max(float(score) * 100 for _, score in score_rows) * 1.25),
+                ]),
                 yaxis=dict(categoryorder="array", categoryarray=labels[::-1]),
-                showlegend=False,
+                barmode="overlay",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
             )
             st.plotly_chart(chart, width="stretch", key=f"accent-scores-{chart_key}")
-            st.caption("Amber marks the prediction; blue marks the three highest-scoring alternatives; grey marks other classes.")
         else:
             st.info("Accent scores were not available to plot.")
 
@@ -172,8 +195,6 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
         st.subheader("Final Conclusion")
         with st.container(border=True):
             st.write(ex.get("conclusion") or ex.get("summary", ""))
-            for caveat in ex.get("caveats", []):
-                st.caption(f"• {caveat}")
 
     with st.expander("Technical Details"):
         if report.get("class_scores"):
@@ -206,6 +227,24 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
         rows = [{"time": t.get("ts") or t.get("created_at", ""), "agent": AGENT_LABELS.get(t["agent"], t["agent"]),
                  "status": f"{STATUS_ICON.get(t['status'], '')} {t['status']}", "message": t["message"]} for t in trace]
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+
+
+def download_complete_pdf(
+    report: dict,
+    key: str,
+    segments: list[dict],
+    trace: list[dict],
+) -> None:
+    pdf = build_complete_report_pdf(report, segments, trace)
+    st.download_button(
+        "Download Complete Report (PDF)",
+        pdf,
+        f"accent_complete_report_{key}.pdf",
+        "application/pdf",
+        type="primary",
+        width="stretch",
+        key=f"pdf{key}",
+    )
 
 
 def downloads(report: dict, markdown: str, key: str) -> None:
@@ -279,6 +318,10 @@ with tab_run:
     result = st.session_state.get("result")
     if result:
         st.divider()
+        download_complete_pdf(
+            result["report"], str(result.get("run_id", "x")),
+            result.get("segments", []), trace_from_state(result),
+        )
         render_report(
             result["report"], result.get("segments", []), trace_from_state(result),
             f"current-{result.get('run_id', 'latest')}",
@@ -297,6 +340,9 @@ with tab_hist:
         chosen = st.selectbox("Open a past run", [r["id"] for r in runs], format_func=lambda i: f"Run #{i}")
         bundle = db.get_run_bundle(chosen)
         if bundle and bundle["report"]:
+            download_complete_pdf(
+                bundle["report"], f"h{chosen}", bundle["segments"], bundle["events"],
+            )
             render_report(bundle["report"], bundle["segments"], bundle["events"], f"history-{chosen}")
             downloads(bundle["report"], bundle["run"].get("report_markdown") or "", f"h{chosen}")
         if st.button("Delete this run"):
