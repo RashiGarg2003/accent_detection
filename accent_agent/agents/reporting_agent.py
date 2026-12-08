@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 from ..errors import PipelineError
 from ..prompts import EXPLAINER_SYSTEM
 from ..report import render_markdown
+from ..score_analysis import has_clear_lead, ranked_scores
 from ..schemas import Explanation
 from ..state import AccentState, step
 from .context import Deps
@@ -14,14 +16,8 @@ from .context import Deps
 AGENT = "reporting"
 
 
-def _level(conf: float) -> str:
-    return "High" if conf >= 0.75 else "Medium" if conf >= 0.5 else "Low"
-
-
-def _reliability_level(confidence: float, validation_status: str) -> str:
-    if confidence < 0.5 or validation_status != "validated":
-        return "Uncertain"
-    return _level(confidence)
+def _reliability_level(validation_status: str, clear_lead: bool) -> str:
+    return "Supported" if validation_status == "validated" and clear_lead else "Uncertain"
 
 
 def _metadata(state: AccentState, deps: Deps) -> dict:
@@ -46,58 +42,65 @@ def _metadata(state: AccentState, deps: Deps) -> dict:
 
 def _supporting_evidence(
     state: AccentState,
-    predicted: str,
+    candidate: str,
     reliability_level: str,
+    clear_lead: bool,
 ) -> list[dict]:
     ev: list[dict] = []
     for ind in state.get("linguistic", {}).get("indicators", []):
-        if predicted in ind["associated_accents"] and ind.get("strength") in {"moderate", "strong"}:
+        if candidate in ind["associated_accents"] and ind.get("strength") in {"moderate", "strong"}:
             ev.append({
                 "type": "linguistic",
                 "detected_feature": ind.get("category", "language pattern").replace("_", " ").title(),
                 "observed_value": ind["evidence"],
                 "how_it_supports": (
-                    f"The transcript analysis associated this phrase with {predicted} English; "
-                    "it is a clue, not proof."
+                    f"Transcript analysis associated this exact phrase with {candidate}. "
+                    "It is a clue, not proof."
                 ),
                 "evidence_strength": ind["strength"].title(),
                 "source": "Transcript analysis",
             })
     for h in state.get("lexicon_hits", []):
-        if h["accent"] == predicted:
+        if h["accent"] == candidate:
             ev.append({
                 "type": "lexical",
                 "detected_feature": "Lexicon marker",
                 "observed_value": f"{h['note']} (found {h['count']} time(s))",
                 "how_it_supports": (
-                    f"The reference list links this transcript marker to {predicted} English; "
-                    "it is a clue, not proof."
+                    f"The transcript marker was linked to {candidate} in the reference list. "
+                    "It is a clue, not proof."
                 ),
                 "evidence_strength": "Rule-based match; not standalone proof",
                 "source": "Transcript analysis",
             })
     classification = state.get("classification", {})
-    scores = classification.get("scores", {})
-    if scores:
-        ranked_scores = sorted(scores.values(), reverse=True)
-        score_gap = ranked_scores[0] - ranked_scores[1] if len(ranked_scores) > 1 else ranked_scores[0]
+    ranked = ranked_scores(classification.get("scores", {}))
+    if ranked:
+        leading_label, leading_score = ranked[0]
+        second_label, second_score = ranked[1] if len(ranked) > 1 else (None, None)
+        observed = (
+            f"{leading_label} has the highest available score ({leading_score:.1%})."
+            if second_label is None
+            else (
+                f"{leading_label} scored {leading_score:.1%}; {second_label} scored "
+                f"{second_score:.1%}; the difference is {leading_score - second_score:.1%}."
+            )
+        )
         ev.append({
             "type": "acoustic",
-            "detected_feature": "ECAPA voice-embedding similarity",
-            "observed_value": (
-                f"{predicted} ranked highest ({classification['confidence']:.1%} model score); "
-                f"lead over the next class: {score_gap:.1%}"
-            ),
+            "detected_feature": "Audio classification result",
+            "observed_value": observed,
             "how_it_supports": (
-                f"ECAPA produced an embedding-level similarity that ranked {predicted} English highest. "
-                "It does not identify specific vowels, rhythm, or intonation."
+                f"The highest available score points to {leading_label} as a possible match."
+                if reliability_level == "Uncertain"
+                else f"{leading_label} has the clearest lead among the available labels."
             ),
             "evidence_strength": (
-                "Meets score and separation checks"
-                if reliability_level != "Uncertain"
-                else "Uncertain; the model evidence is not decisive"
+                "Clear lead within the available score distribution"
+                if clear_lead
+                else "Limited; the available scores do not clearly support one label"
             ),
-            "source": "ECAPA model output",
+            "source": "Audio classification results",
         })
     return ev
 
@@ -113,59 +116,61 @@ def _quality_limitations(state: AccentState, issues: list[str]) -> list[str]:
             )
         else:
             notes.append(f"{duration:.1f} seconds of audio were analyzed.")
-        notes.append("Very short recordings may contain fewer accent cues; the score is not adjusted for duration.")
+        notes.append("A short recording may contain fewer speech patterns to assess.")
     else:
         notes.append("The analyzed audio duration was unavailable.")
 
     acoustic = state.get("acoustic", {})
     if not acoustic.get("available"):
         notes.append("Additional speech measurements were unavailable for this recording.")
-        notes.append("Recording clarity was not separately rated, so the system cannot confirm whether audio quality affected the result.")
+        notes.append("Recording clarity was not separately assessed, so its effect is unknown.")
     else:
-        notes.append("The audio could be analyzed, but recording clarity was not separately rated.")
-    notes.append("Background noise was not directly measured, so its effect on this result is unknown.")
-    if any(issue.startswith("Transcript is very short") for issue in issues):
-        notes.append("The transcript was short, so there were fewer words available for linguistic evidence.")
-    notes.append("Accent classes can overlap, and other accents may share speech patterns.")
+        notes.append("The audio could be assessed, but recording clarity was not separately measured.")
+    notes.append("Background noise was not measured, so its effect is unknown.")
+    if any(issue.startswith("The transcript is short") for issue in issues):
+        notes.append("The short transcript provides fewer words for linguistic analysis.")
+    notes.append("Some labels can share speech patterns.")
     return notes
 
 
-def _alternatives(scores: dict, predicted: str) -> list[dict]:
-    ranked = sorted(
-        ((name, float(score)) for name, score in scores.items() if name != predicted),
-        key=lambda item: item[1],
-        reverse=True,
-    )
+def _alternatives(scores: dict, candidate: str, uncertain: bool) -> list[dict]:
+    ranked = [
+        (name, score) for name, score in ranked_scores(scores)
+        if uncertain or name != candidate
+    ]
     return [
         {
             "accent": name,
             "confidence": score,
             "rank": rank,
-            "rationale": f"The model gave this the next-highest score (alternative #{rank}).",
+            "rationale": (
+                f"This ranks #{rank} among available labels; the scores do not establish a reliable result."
+                if uncertain
+                else f"This ranks #{rank + 1} among available labels by score."
+            ),
         }
         for rank, (name, score) in enumerate(ranked[:3], start=1)
     ]
 
 
-def _conflicting_evidence(state: AccentState, predicted: str) -> list[str]:
+def _conflicting_evidence(state: AccentState, candidate: str) -> list[str]:
     conflicts: list[str] = []
     for indicator in state.get("linguistic", {}).get("indicators", []):
         if indicator.get("strength") not in {"moderate", "strong"}:
             continue
         other_accents = [
             accent for accent in indicator.get("associated_accents", [])
-            if accent != predicted
+            if accent != candidate
         ]
         if other_accents:
-            labels = ", ".join(f"{accent} English" for accent in other_accents)
+            labels = ", ".join(other_accents)
             conflicts.append(
-                f"The transcript phrase \"{indicator['evidence']}\" was associated with {labels} "
-                "by the linguistic analysis."
+                f"Transcript analysis linked the phrase \"{indicator['evidence']}\" with {labels}."
             )
     for hit in state.get("lexicon_hits", []):
-        if hit.get("accent") != predicted:
+        if hit.get("accent") != candidate:
             conflicts.append(
-                f"The transcript also matched this marker for {hit['accent']} English: {hit['note']} "
+                f"The transcript also matched a marker linked to {hit['accent']}: {hit['note']} "
                 f"(found {hit['count']} time(s))."
             )
     return conflicts
@@ -176,45 +181,68 @@ def _evidence_basis(evidence: list[dict]) -> str:
     linguistic = bool(modalities & {"linguistic", "lexical"})
     acoustic = "acoustic" in modalities
     if linguistic and acoustic:
-        return "both acoustic and linguistic evidence"
+        return "audio classification and transcript evidence"
     elif linguistic:
-        return "linguistic evidence only"
+        return "transcript evidence only"
     elif acoustic:
-        return "acoustic evidence only"
-    return "neither acoustic nor linguistic evidence"
+        return "audio classification evidence only"
+    return "neither audio classification nor transcript evidence"
 
 
 def _fallback_explanation(
     state: AccentState,
-    predicted: str,
+    candidate: str,
     evidence_basis: str,
+    uncertain: bool,
 ) -> dict:
-    sentences = [
-        f"The audio model's closest match is {predicted} English."
-    ]
+    sentences = []
+    if uncertain:
+        sentences.append(
+            "The available results do not clearly distinguish one accent, so the result is marked Uncertain."
+        )
+    else:
+        sentences.append(f"The strongest available match is {candidate}.")
 
     supported_by_transcript = any(
-        predicted in item.get("associated_accents", [])
+        candidate in item.get("associated_accents", [])
         and item.get("strength") in {"moderate", "strong"}
         for item in state.get("linguistic", {}).get("indicators", [])
-    ) or any(hit.get("accent") == predicted for hit in state.get("lexicon_hits", []))
+    ) or any(hit.get("accent") == candidate for hit in state.get("lexicon_hits", []))
     if supported_by_transcript:
-        sentences.append("Some words or phrases in the transcript support this match.")
+        sentences.append("The transcript contains a phrase that analysis linked to this possible match.")
     else:
-        sentences.append("The transcript did not contain clear regional words or grammar to support this match.")
+        sentences.append("No distinctive transcript evidence was available to support a specific label.")
 
-    sentences.append(f"The prediction is supported by {evidence_basis}.")
-    if state.get("validation_status") != "validated":
-        sentences.append("The result is tentative because other accents scored similarly or the evidence was limited.")
+    sentences.append(f"The available information comes from {evidence_basis}.")
 
     return {
         "summary": " ".join(sentences),
         "conclusion": " ".join(sentences),
         "caveats": [
-            "The model score is a comparison between accent labels, not a guaranteed chance that the prediction is correct.",
-            "Pitch, pace, and pauses vary from person to person and are not strong accent clues by themselves.",
+            "The displayed percentage is a relative score, not a guarantee that a label is correct.",
         ],
     }
+
+
+def _mentions_score_label(text: str, scores: dict) -> bool:
+    normalized_text = text.casefold()
+    for label, _ in ranked_scores(scores):
+        words = re.findall(r"\w+", label.casefold())
+        if not words:
+            continue
+        pattern = r"(?<!\w)" + r"\W+".join(re.escape(word) for word in words) + r"(?!\w)"
+        if re.search(pattern, normalized_text):
+            return True
+    return False
+
+
+def _mentions_implementation_details(text: str, metadata: dict) -> bool:
+    technical_terms = ("model", "embedding", "logit", "architecture", "classifier", "implementation")
+    normalized_text = text.casefold()
+    if any(re.search(rf"\b{term}\w*\b", normalized_text) for term in technical_terms):
+        return True
+    implementation_name = metadata.get("accent_model")
+    return bool(implementation_name and str(implementation_name).casefold() in normalized_text)
 
 
 def run(state: AccentState, deps: Deps) -> dict:
@@ -227,39 +255,49 @@ def run(state: AccentState, deps: Deps) -> dict:
         report = {"status": "failed", "detected_accent": None, "confidence": None, "error": err,
                   "explanation": state.get("failure_explanation", {}), "warnings": list(state.get("warnings", [])), "metadata": meta}
         if state.get("classification"):
-            report["partial_result"] = {"predicted_accent": state["classification"]["predicted_accent"], "confidence": state["classification"]["confidence"]}
+            report["partial_result"] = {
+                "predicted_accent": "Uncertain",
+                "confidence": state["classification"]["confidence"],
+            }
         trace.append(step(AGENT, "warn", "Generated a failure report"))
         return {"report": report, "report_markdown": render_markdown(report), "trace": trace}
 
     cls, crit = state["classification"], state["critique"]
-    predicted, confidence = cls["predicted_accent"], crit["refined_confidence"]
-    reliability_level = _reliability_level(confidence, meta["validation_status"])
-    evidence = _supporting_evidence(state, predicted, reliability_level)
+    ranked = ranked_scores(cls.get("scores", {}))
+    candidate = ranked[0][0] if ranked else ""
+    confidence = ranked[0][1] if ranked else float(crit["refined_confidence"])
+    clear_lead = has_clear_lead(cls.get("scores", {}))
+    reliability_level = _reliability_level(meta["validation_status"], clear_lead)
+    uncertain = reliability_level == "Uncertain"
+    predicted = "Uncertain" if uncertain else candidate
+    evidence = _supporting_evidence(state, candidate, reliability_level, clear_lead)
     evidence_basis = _evidence_basis(evidence)
-    alternatives = _alternatives(cls["scores"], predicted)
+    alternatives = _alternatives(cls.get("scores", {}), candidate, uncertain)
     quality_limitations = _quality_limitations(state, crit["issues"])
-    conflicting_evidence = _conflicting_evidence(state, predicted)
+    conflicting_evidence = _conflicting_evidence(state, candidate)
     conflicting_evidence_summary = (
         " ".join(conflicting_evidence) if conflicting_evidence
         else "No reliable conflicting evidence found."
     )
     validation_reason = meta["validation_reason"]
-    if reliability_level == "Uncertain" and meta["validation_status"] == "validated":
-        validation_reason = "The model score is low, so the reliability level is marked Uncertain."
+    score_explanation = (
+        "The percentage is a relative score for the leading available label, not a guarantee of correctness."
+        if ranked
+        else "No usable class scores were available, so a reliable label could not be established."
+    )
     confidence_explanation = (
-        f"{validation_reason} "
-        "The score is a relative model comparison, not a calibrated probability that the result is correct."
+        f"{validation_reason} {score_explanation}"
     )
     all_warnings = list(state.get("warnings", []))
 
     facts = {
-        "detected_accent": f"{predicted} English",
+        "detected_accent": predicted,
         "confidence_score": f"{confidence:.0%}",
-        "confidence_level": _level(confidence),
+        "confidence_level": reliability_level,
         "reliability_level": reliability_level,
         "confidence_explanation": confidence_explanation,
         "validation_status": meta["validation_status"],
-        "validation_reason": meta["validation_reason"],
+        "validation_reason": validation_reason,
         "validation_issues": crit["issues"],
         "evidence_basis": evidence_basis,
         "acoustic_evidence": [item for item in evidence if item["type"] == "acoustic"],
@@ -274,23 +312,39 @@ def run(state: AccentState, deps: Deps) -> dict:
             f"REPORT FACTS:\n{json.dumps(facts, ensure_ascii=False)}\n\nWrite the explanation.",
             Explanation,
         )
-        explanation = {
-            "summary": generated.summary.strip(),
-            "conclusion": generated.conclusion.strip(),
-            "caveats": generated.caveats,
-        }
+        summary = generated.summary.strip()
+        conclusion = generated.conclusion.strip()
+        generated_text = f"{summary} {conclusion}"
+        if (
+            _mentions_implementation_details(generated_text, meta)
+            or uncertain and _mentions_score_label(generated_text, cls.get("scores", {}))
+        ):
+            explanation = _fallback_explanation(state, candidate, evidence_basis, uncertain)
+        else:
+            uncertainty_prefix = "The result is marked Uncertain. "
+            explanation = {
+                "summary": (
+                    summary if not uncertain or "uncertain" in summary.casefold()
+                    else uncertainty_prefix + summary
+                ),
+                "conclusion": (
+                    conclusion if not uncertain or "uncertain" in conclusion.casefold()
+                    else uncertainty_prefix + conclusion
+                ),
+                "caveats": generated.caveats,
+            }
         trace.append(step(AGENT, "ok", "Explanation written by the local Llama"))
     except PipelineError as exc:
         warnings.append(
             f"The LLM explanation could not be generated ({exc.message}); a plain-language fallback was used."
         )
         explanation = _fallback_explanation(
-            state, predicted, evidence_basis
+            state, candidate, evidence_basis, uncertain
         )
         trace.append(step(AGENT, "warn", "Used a plain-language fallback explanation"))
 
     report = {
-        "status": "completed", "detected_accent": predicted, "confidence": confidence, "confidence_level": _level(confidence),
+        "status": "completed", "detected_accent": predicted, "confidence": confidence, "confidence_level": reliability_level,
         "reliability_level": reliability_level,
         "confidence_explanation": confidence_explanation,
         "class_scores": cls["scores"], "supporting_evidence": evidence, "evidence_basis": evidence_basis,

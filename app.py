@@ -11,7 +11,6 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from accent_agent.accents import ACCENT_CATEGORIES  # noqa: E402
 from accent_agent.config import get_settings  # noqa: E402
 from accent_agent.database import Database  # noqa: E402
 from accent_agent.health import check_all  # noqa: E402
@@ -49,10 +48,14 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
             st.markdown("**What you can try**\n" + "\n".join(f"- {s}" for s in fx["suggestions"]))
         partial = report.get("partial_result")
         if partial:
-            st.info(f"Partial, unvalidated result before the failure: **{partial['predicted_accent']}** ({partial['confidence']:.0%})")
+            st.info(f"Partial result: **Uncertain**; validation did not finish ({partial['confidence']:.0%} leading score).")
     else:
         ex = report.get("explanation", {})
-        is_uncertain = report.get("reliability_level") == "Uncertain" or meta.get("validation_status") != "validated"
+        is_uncertain = (
+            report.get("detected_accent") == "Uncertain"
+            or report.get("reliability_level") == "Uncertain"
+            or meta.get("validation_status") != "validated"
+        )
         reliability = report.get("reliability_level")
         if not reliability:
             reliability = "Uncertain" if is_uncertain else report.get("confidence_level", "Unknown")
@@ -60,7 +63,7 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
         st.subheader("Final Result")
         with st.container(border=True):
             c1, c2, c3 = st.columns(3)
-            c1.metric("Predicted accent", f"{report['detected_accent']} English")
+            c1.metric("Predicted accent", "Uncertain" if is_uncertain else report["detected_accent"])
             c2.metric("Confidence score", f"{report['confidence']:.0%}")
             c3.metric("Reliability level", reliability)
             if is_uncertain:
@@ -96,8 +99,7 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
                         st.write(f"Evidence strength: {item.get('evidence_strength', 'Not rated')}")
                 else:
                     st.write(
-                        "Detailed pronunciation features are unavailable. ECAPA provides an embedding-level "
-                        "similarity, not specific vowel, rhythm, or intonation observations."
+                        "No accent-specific audio measurements were available to add detail beyond the score comparison."
                     )
         with linguistic_col:
             with st.container(border=True):
@@ -133,28 +135,37 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
             for index, (column, item) in enumerate(zip(alternative_cards, alternatives), start=1):
                 with column:
                     with st.container(border=True):
-                        st.caption(f"Alternative #{index}")
-                        st.markdown(f"**{item['accent']} English**")
-                        st.metric("Model score", f"{item['confidence']:.1%}")
+                        st.caption(f"{'Possible label' if is_uncertain else 'Alternative'} #{index}")
+                        st.markdown(f"**{item['accent']}**")
+                        st.metric("Relative score", f"{item['confidence']:.1%}")
+                        st.caption(item.get("rationale", ""))
         else:
             st.write("No alternative scores were available.")
 
         st.subheader("Score comparison")
         scores = report.get("class_scores", {})
         score_rows = sorted(
-            ((name, scores[name]) for name in ACCENT_CATEGORIES if name in scores),
+            ((name, score) for name, score in scores.items()),
             key=lambda item: item[1],
             reverse=True,
         )
         if score_rows:
-            ranked_alternatives = {item["accent"] for item in alternatives[:3]}
+            leading_label = score_rows[0][0]
+            ranked_alternatives = {
+                item["accent"] for item in alternatives[:3]
+                if item["accent"] != leading_label
+            }
             labels = [accent for accent, _ in score_rows]
             groups = (
-                ("Predicted accent", [row for row in score_rows if row[0] == report["detected_accent"]], "#C2410C"),
+                (
+                    "Leading score (uncertain)" if is_uncertain else "Predicted accent",
+                    [row for row in score_rows if row[0] == leading_label],
+                    "#C2410C",
+                ),
                 ("Top three alternatives", [row for row in score_rows if row[0] in ranked_alternatives], "#2563EB"),
                 ("Other accent classes", [
                     row for row in score_rows
-                    if row[0] != report["detected_accent"] and row[0] not in ranked_alternatives
+                    if row[0] != leading_label and row[0] not in ranked_alternatives
                 ], "#CBD5E1"),
             )
             chart = plotly_go.Figure()
@@ -174,7 +185,7 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
             chart.update_layout(
                 height=max(420, len(score_rows) * 27),
                 margin=dict(l=12, r=55, t=8, b=35),
-                xaxis_title="Model score (%)",
+                xaxis_title="Relative score (%)",
                 xaxis=dict(range=[
                     0,
                     max(10, max(float(score) * 100 for _, score in score_rows) * 1.25),
@@ -271,7 +282,6 @@ with st.sidebar:
     st.divider()
     st.caption(f"LLM: `{settings.ollama_model}` @ {settings.ollama_host}")
     st.caption(f"Whisper: `{settings.whisper_model}` · max audio {settings.max_audio_seconds}s")
-    st.caption(f"Confidence threshold: {settings.confidence_threshold:.0%}")
 
 # ----------------------------------------------------------------------------- main
 st.title("Multi-Agent Accent Detection System")

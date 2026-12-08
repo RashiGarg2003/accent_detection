@@ -38,13 +38,15 @@ def _score_chart(report: dict, width: float, styles: dict) -> Flowable:
 
     alternatives = {item["accent"] for item in report.get("alternatives", [])[:3]}
     predicted = report.get("detected_accent")
+    uncertain = predicted == "Uncertain"
+    leading = rows[0][0]
     height = 68 + len(rows) * 19
     drawing = Drawing(width, height)
     drawing.add(String(0, height - 12, "Accent-class score comparison", fontName="Helvetica-Bold", fontSize=10))
 
     legend_y = height - 30
     legend = [
-        ("Prediction", PREDICTED_COLOR),
+        ("Leading score (uncertain)" if uncertain else "Prediction", PREDICTED_COLOR),
         ("Top alternatives", ALTERNATIVE_COLOR),
         ("Other classes", OTHER_COLOR),
     ]
@@ -62,7 +64,7 @@ def _score_chart(report: dict, width: float, styles: dict) -> Flowable:
     y = height - 48
     for accent, raw_score in rows:
         score = float(raw_score)
-        if accent == predicted:
+        if accent == (leading if uncertain else predicted):
             color = PREDICTED_COLOR
         elif accent in alternatives:
             color = ALTERNATIVE_COLOR
@@ -259,8 +261,8 @@ def build_complete_report_pdf(report: dict, segments: list[dict], trace: list[di
         partial = report.get("partial_result")
         if partial:
             story.append(_paragraph(
-                f"Partial result: {partial.get('predicted_accent')} "
-                f"({partial.get('confidence', 0):.1%} model score; unvalidated).",
+                f"Partial result: Uncertain "
+                f"({partial.get('confidence', 0):.1%} leading score; validation was not completed).",
                 styles["BodyText"],
             ))
     else:
@@ -268,8 +270,8 @@ def build_complete_report_pdf(report: dict, segments: list[dict], trace: list[di
         reliability = report.get("reliability_level", report.get("confidence_level", "Unknown"))
         story.extend([
             _paragraph("Final Result", styles["Heading2"]),
-            _paragraph(f"<b>Predicted accent:</b> {_text(report.get('detected_accent'))} English", styles["BodyText"]),
-            _paragraph(f"<b>Confidence score:</b> {report.get('confidence', 0):.1%} model score", styles["BodyText"]),
+            _paragraph(f"<b>Predicted accent:</b> {_text(report.get('detected_accent'))}", styles["BodyText"]),
+            _paragraph(f"<b>Confidence score:</b> {report.get('confidence', 0):.1%}", styles["BodyText"]),
             _paragraph(f"<b>Reliability:</b> {_text(reliability)}", styles["BodyText"]),
             _paragraph("Confidence Explanation", styles["Heading3"]),
             _paragraph(report.get("confidence_explanation", ""), styles["BodyText"]),
@@ -281,8 +283,7 @@ def build_complete_report_pdf(report: dict, segments: list[dict], trace: list[di
         _append_evidence(story, "Acoustic Evidence", report.get("acoustic_evidence", []), styles)
         if not report.get("acoustic_evidence"):
             story.append(_paragraph(
-                "Detailed pronunciation features were unavailable. ECAPA produced an embedding-level similarity, "
-                "not specific vowel, rhythm, or intonation observations.",
+                "No accent-specific audio measurements were available to add detail beyond the score comparison.",
                 styles["BodyText"],
             ))
         _append_evidence(story, "Linguistic Evidence", report.get("linguistic_evidence", []), styles)
@@ -299,8 +300,9 @@ def build_complete_report_pdf(report: dict, segments: list[dict], trace: list[di
         if alternatives:
             for index, item in enumerate(alternatives, start=1):
                 story.append(_paragraph(
-                    f"<b>Alternative #{index}: {_text(item.get('accent'))} English — "
-                    f"{item.get('confidence', 0):.1%} model score.</b>",
+                    f"<b>Alternative #{index}: {_text(item.get('accent'))} — "
+                    f"{item.get('confidence', 0):.1%} relative score.</b> "
+                    f"{_text(item.get('rationale', ''))}",
                     styles["BodyText"],
                 ))
         else:

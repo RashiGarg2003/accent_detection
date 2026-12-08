@@ -195,10 +195,11 @@ python -m pytest -q
 - **Sidebar:** live system check (Ollama, model, ffmpeg, libraries, database).
 
 Tips: pick clips of **1-5 minutes** with clear speech from **one speaker**. Very short or music-heavy clips give low confidence by design.
+The report shows **Uncertain** when the available score distribution does not clearly separate a leading result.
 
 ## 6. Configuration reference
 All options are in `.env.example` with comments. The important ones: `OLLAMA_MODEL`, `WHISPER_MODEL`,
-`MAX_AUDIO_SECONDS`, `CONFIDENCE_THRESHOLD`.
+`MAX_AUDIO_SECONDS`.
 
 ## 7. Troubleshooting
 

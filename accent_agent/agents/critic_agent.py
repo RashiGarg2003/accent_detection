@@ -6,19 +6,20 @@ import json
 from ..accents import mask_accent_label_mentions
 from ..errors import PipelineError
 from ..prompts import CRITIC_SYSTEM
+from ..score_analysis import has_clear_lead, ranked_scores
 from ..schemas import Critique
 from ..state import AccentState, error_dict, step
 from .context import Deps, truncate_text
 
 AGENT = "critic_validation"
-MIN_TOP_GAP = 0.15
-MIN_ALTERNATIVE_SCORE = 0.05
 
 
 def run(state: AccentState, deps: Deps) -> dict:
     s = deps.settings
     cls = state["classification"]
-    predicted, scores = cls["predicted_accent"], cls["scores"]
+    scores = cls["scores"]
+    ranked = ranked_scores(scores)
+    predicted = ranked[0][0] if ranked else cls["predicted_accent"]
     attempts = state.get("attempts", 1)
     trace = [step(AGENT, "start", f"Reviewing classification '{predicted}' (attempt {attempts})")]
 
@@ -50,30 +51,25 @@ def run(state: AccentState, deps: Deps) -> dict:
 
     words = len(state["transcript"].split())
     if words < s.min_transcript_words:
-        issues.append(f"Transcript is very short ({words} words).")
+        issues.append(f"The transcript is short ({words} words), so there are fewer words to assess.")
     if not indicators and not hits:
-        issues.append("No accent-specific linguistic evidence; broad acoustic measures alone are weak cues.")
-    if not state.get("acoustic", {}).get("available"):
-        issues.append("Acoustic features were unavailable.")
-
-    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-    gap = ranked[0][1] - (ranked[1][1] if len(ranked) > 1 else 0)
-    ambiguous = gap < MIN_TOP_GAP
-    if ambiguous:
-        issues.append(f"Top two accents are very close (gap {gap:.2f}).")
+        issues.append("No distinctive transcript evidence was found.")
+    clear_lead = has_clear_lead(scores)
+    if not clear_lead:
+        issues.append("The available scores do not clearly support one leading result.")
 
     refined = round(max(0.0, min(1.0, refined)), 3)
     validation_reasons: list[str] = []
-    if refined < s.confidence_threshold:
+    if not ranked:
+        validation_reasons.append("No usable class scores were available.")
+    elif not clear_lead:
         validation_reasons.append(
-            f"The model score ({refined:.0%}) is below the {s.confidence_threshold:.0%} validation threshold."
+            "The available scores do not provide enough separation or concentration to support one reliable result."
         )
-    if ambiguous:
-        validation_reasons.append("The two highest accent scores are too close to distinguish confidently.")
     validated = not validation_reasons
     status = "validated" if validated else "unvalidated"
     validation_reason = (
-        "The model score and separation from the next accent met the validation thresholds."
+        "The leading score is distinctly separated from the other available scores."
         if validated else " ".join(validation_reasons)
     )
 
@@ -85,7 +81,7 @@ def run(state: AccentState, deps: Deps) -> dict:
             "rationale": f"The local model assigned this category a {score:.1%} score.",
         }
         for name, score in ranked
-        if name != predicted and score >= MIN_ALTERNATIVE_SCORE
+        if name != predicted
     ][:3]
 
     feedback = " ".join(x for x in [critique.feedback_for_classifier, *issues] if x).strip()
@@ -101,10 +97,10 @@ def run(state: AccentState, deps: Deps) -> dict:
     }
     warnings: list[str] = []
     if not validated:
-        warnings.append("The local model prediction did not meet validation criteria; treat it as tentative.")
-        trace.append(step(AGENT, "warn", f"Keeping the model prediction as tentative (model score {refined:.0%})"))
+        warnings.append("The available scores do not support a reliable single result; treat it as uncertain.")
+        trace.append(step(AGENT, "warn", "The available scores do not support a reliable single result."))
     else:
-        trace.append(step(AGENT, "ok", f"Validated: {predicted} with model score {refined:.0%}"))
+        trace.append(step(AGENT, "ok", "The leading result is clearly separated in the available scores."))
 
     return {"critique": result, "validated": validated, "validation_status": status,
             "validation_reason": validation_reason, "warnings": warnings, "trace": trace}

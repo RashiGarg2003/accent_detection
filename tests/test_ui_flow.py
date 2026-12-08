@@ -29,7 +29,7 @@ def test_click_analyze(settings, stubs, monkeypatch):  # noqa: F811
     assert run_count == 1
     labels = [m.label for m in at.metric]
     assert "Predicted accent" in labels
-    assert at.metric[0].value == "Indian English"
+    assert at.metric[0].value == "Indian"
     pdf_download = next(
         button for button in at.download_button
         if button.label == "Download Complete Report (PDF)"

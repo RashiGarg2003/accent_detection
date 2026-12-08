@@ -70,8 +70,8 @@ def test_conflicting_evidence_uses_transcript_grounded_alternatives():
     evidence = _conflicting_evidence(state, "Indian")
 
     assert len(evidence) == 2
-    assert "isn't it" in evidence[0] and "British English" in evidence[0]
-    assert "Irish English" in evidence[1]
+    assert "isn't it" in evidence[0] and "British" in evidence[0]
+    assert "Irish" in evidence[1]
 
 
 def test_explicit_accent_claims_are_masked():
@@ -104,7 +104,7 @@ class FakeLLM:
         if name == "Explanation":
             return Explanation(
                 summary="Because of the phrases.",
-                conclusion="The sound and words support this match, but the result is still a model comparison.",
+                conclusion="The audio results and transcript provide support, but some limitations remain.",
                 caveats=["Short clip"],
             )
         if name == "FailureExplanation":
@@ -154,10 +154,12 @@ def test_happy_path(settings, stubs):
     types = {e["type"] for e in rep["supporting_evidence"]}
     assert {"linguistic", "lexical", "acoustic"} <= types
     assert "reasoning" not in types
-    assert rep["evidence_basis"] == "both acoustic and linguistic evidence"
+    assert rep["evidence_basis"] == "audio classification and transcript evidence"
     assert rep["explanation"]["summary"] == "Because of the phrases."
     assert "ECAPA" not in rep["explanation"]["summary"]
     assert rep["confidence"] == pytest.approx(0.82)
+    visible_report = final["report_markdown"].split("<details>", 1)[0].casefold()
+    assert all(term not in visible_report for term in ("ecapa", "embedding", "logit", "model score"))
     assert len(rep["class_scores"]) == len(ACCENT_CATEGORIES)
     assert len(rep["acoustic_evidence"]) == 1
     assert rep["linguistic_evidence"]
@@ -168,14 +170,14 @@ def test_happy_path(settings, stubs):
             "how_it_supports",
             "evidence_strength",
         } <= evidence.keys()
-    assert "embedding-level" in rep["acoustic_evidence"][0]["how_it_supports"]
+    assert "clearest lead" in rep["acoustic_evidence"][0]["how_it_supports"]
     assert rep["quality_and_limitations"]
     assert all("not in the transcript" not in e["observed_value"] for e in rep["supporting_evidence"])      # hallucinated quote dropped
     assert all("Speaking pace" not in e["observed_value"] for e in rep["supporting_evidence"])
     assert any("discarded" in w for w in rep["warnings"])
     assert rep["alternatives"][0]["accent"] == "Other"
     assert rep["alternatives"][0]["confidence"] == pytest.approx(rep["class_scores"]["Other"])
-    assert "model" in rep["alternatives"][0]["rationale"]
+    assert "available labels by score" in rep["alternatives"][0]["rationale"]
     for heading in (
         "## Final Result",
         "## Simple Explanation",
@@ -210,7 +212,7 @@ def test_critic_cannot_lower_classifier_confidence(settings, stubs):
     assert final["report"]["metadata"]["validation_status"] == "validated"
 
 
-def test_diffuse_model_scores_are_not_penalized_or_overridden_by_critic(settings, stubs, monkeypatch):
+def test_diffuse_scores_are_reported_as_uncertain(settings, stubs, monkeypatch):
     from accent_agent.accents import ACCENT_CATEGORIES
 
     competing_score = 0.9 / (len(ACCENT_CATEGORIES) - 1)
@@ -228,12 +230,91 @@ def test_diffuse_model_scores_are_not_penalized_or_overridden_by_critic(settings
     assert report["confidence"] == pytest.approx(0.1)
     assert report["metadata"]["validation_status"] == "unvalidated"
     assert report["reliability_level"] == "Uncertain"
-    assert "below the 55% validation threshold" in report["metadata"]["validation_reason"]
+    assert report["detected_accent"] == "Uncertain"
+    assert "do not provide enough separation or concentration" in report["metadata"]["validation_reason"]
     assert all(item["confidence"] == pytest.approx(scores[item["accent"]])
                for item in report["alternatives"])
     assert len(report["alternatives"]) == 3
-    assert all("model" in item["rationale"] for item in report["alternatives"])
-    assert "Indian English" in report["conflicting_evidence_summary"]
+    assert all("do not establish a reliable result" in item["rationale"] for item in report["alternatives"])
+    assert "Indian" in report["conflicting_evidence_summary"]
+
+
+def test_classifier_labels_are_used_dynamically(settings, stubs, monkeypatch):
+    labels = ["Region A", "Region B", "Region C", "Region D"]
+    scores = {"Region A": 0.7, "Region B": 0.15, "Region C": 0.1, "Region D": 0.05}
+    monkeypatch.setattr(
+        classification_agent,
+        "predict_accent",
+        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
+    )
+
+    final, _ = run(settings, FakeLLM())
+    report = final["report"]
+
+    assert report["detected_accent"] == "Region A"
+    assert report["reliability_level"] == "Supported"
+    assert [item["accent"] for item in report["alternatives"]] == labels[1:]
+    assert set(report["class_scores"]) == set(labels)
+
+
+def test_close_scores_show_uncertain_without_forcing_a_label(settings, stubs, monkeypatch):
+    scores = {"Region A": 0.39, "Region B": 0.36, "Region C": 0.25}
+    monkeypatch.setattr(
+        classification_agent,
+        "predict_accent",
+        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
+    )
+
+    final, _ = run(settings, FakeLLM())
+    report = final["report"]
+
+    assert report["detected_accent"] == "Uncertain"
+    assert report["reliability_level"] == "Uncertain"
+    assert [item["accent"] for item in report["alternatives"]] == list(scores)
+    assert "Uncertain" in report["explanation"]["summary"]
+
+
+def test_uncertain_explanation_does_not_promote_a_candidate(settings, stubs, monkeypatch):
+    scores = {"Region A": 0.39, "Region B": 0.36, "Region C": 0.25}
+    monkeypatch.setattr(
+        classification_agent,
+        "predict_accent",
+        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
+    )
+
+    class CandidateNamingLLM(FakeLLM):
+        def chat_json(self, system, user, model_cls, temperature=None):
+            if model_cls.__name__ == "Explanation":
+                return Explanation(
+                    summary="Region A is the predicted result.",
+                    conclusion="Region A is the best match.",
+                )
+            return super().chat_json(system, user, model_cls, temperature)
+
+    final, _ = run(settings, CandidateNamingLLM())
+    explanation = final["report"]["explanation"]
+
+    assert final["report"]["detected_accent"] == "Uncertain"
+    assert "Region A" not in explanation["summary"] + explanation["conclusion"]
+    assert "Uncertain" in explanation["summary"]
+
+
+def test_explanation_falls_back_from_implementation_terms(settings, stubs):
+    class TechnicalExplanationLLM(FakeLLM):
+        def chat_json(self, system, user, model_cls, temperature=None):
+            if model_cls.__name__ == "Explanation":
+                return Explanation(
+                    summary="The model's embedding favored the predicted result.",
+                    conclusion="The classifier architecture supports the result.",
+                )
+            return super().chat_json(system, user, model_cls, temperature)
+
+    final, _ = run(settings, TechnicalExplanationLLM())
+    explanation = final["report"]["explanation"]
+
+    assert "embedding" not in explanation["summary"].casefold()
+    assert "classifier" not in explanation["conclusion"].casefold()
+    assert "Indian" in explanation["summary"]
 
 
 def test_uploaded_audio_uses_local_media_pipeline(settings, stubs, speech_like_wav):
@@ -281,7 +362,7 @@ def test_llm_down_midway_keeps_partial_result(settings, stubs):
     rep = final["report"]
     assert nodes[-2:] == ["error_handler", "reporting"]
     assert rep["status"] == "failed" and rep["error"]["code"] == "LLM_UNAVAILABLE"
-    assert rep["partial_result"]["predicted_accent"] == "Indian"
+    assert rep["partial_result"]["predicted_accent"] == "Uncertain"
     assert any("Ollama" in s for s in rep["explanation"]["suggestions"])
 
 
@@ -299,8 +380,8 @@ def test_explainer_failure_uses_plain_fallback(settings, stubs):
     report = final["report"]
     assert report["status"] == "completed"
     assert "plain-language fallback" in " ".join(report["warnings"])
-    assert "Indian English" in report["explanation"]["summary"]
-    assert "both acoustic and linguistic evidence" in report["explanation"]["summary"]
+    assert "Indian" in report["explanation"]["summary"]
+    assert "audio classification and transcript evidence" in report["explanation"]["summary"]
 
 
 def test_download_failure(settings, monkeypatch):

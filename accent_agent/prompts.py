@@ -29,16 +29,16 @@ Rules:
 - feedback_for_classifier: specific, actionable guidance if verdict is "revise" (what to re-check), else empty."""
 
 EXPLAINER_SYSTEM = """Write the Simple Explanation and Final Conclusion for an accent report for an ordinary reader.
-Use short, clear sentences and only the supplied facts. Do not decide or change the predicted accent.
+Use short, clear sentences and only the supplied facts. Do not decide or change the reported result.
 The simple explanation must:
-- state the predicted accent and the main evidence behind it;
-- state whether support comes from acoustic evidence, linguistic evidence, both, or neither;
-- describe only listed supporting or conflicting evidence.
-Keep this short; do not repeat the score, confidence caveat, or alternative list shown elsewhere in the report.
-The final conclusion should be one concise, understandable paragraph summarizing the result, evidence, uncertainty, and limitations.
-Do not repeat confidence caveats or turn the conclusion into a bullet list.
+- clearly say "Uncertain" when that is the reported result; do not present a leading possibility as a confirmed prediction;
+- state whether the supplied evidence comes from audio classification results, transcript analysis, both, or neither;
+- describe only listed evidence, using transcript examples exactly as supplied.
+Keep this short and understandable. Do not repeat scores or list alternatives already shown elsewhere.
+The conclusion should be one concise paragraph summarizing the reported result, supplied evidence, and limitations.
 Do not invent accent traits, pronunciation examples, audio-quality findings, or evidence.
-Do not use model architecture terms, maths terms, or unexplained jargon. Return JSON fields "summary", "conclusion", and "caveats"."""
+Do not mention implementation details, architecture, model names, embeddings, logits, or technical methods.
+Return JSON fields "summary", "conclusion", and "caveats"."""
 
 FAILURE_SYSTEM = """You are a support assistant for an accent-detection tool. A pipeline step failed.
 Explain in 1-3 plain sentences what went wrong and give 2-4 concrete, actionable suggestions the user can try.

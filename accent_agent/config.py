@@ -56,7 +56,6 @@ class Settings:
     max_download_mb: int
     ytdlp_cookies_file: str
     # --- Agent behaviour ---
-    confidence_threshold: float
     min_transcript_words: int
     # --- Storage ---
     database_path: Path
@@ -80,7 +79,6 @@ def get_settings() -> Settings:
         max_audio_seconds=_int("MAX_AUDIO_SECONDS", 300),
         max_download_mb=_int("MAX_DOWNLOAD_MB", 300),
         ytdlp_cookies_file=_get("YTDLP_COOKIES_FILE", ""),
-        confidence_threshold=_float("CONFIDENCE_THRESHOLD", 0.55),
         min_transcript_words=_int("MIN_TRANSCRIPT_WORDS", 40),
         database_path=_path("DATABASE_PATH", "data/accent_agent.db"),
         temp_dir=_path("TEMP_DIR", "data/tmp"),

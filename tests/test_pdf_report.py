@@ -13,13 +13,13 @@ def test_complete_report_pdf_contains_current_result_and_transcript():
         "confidence_explanation": "The prediction met the validation checks.",
         "explanation": {
             "summary": "The voice and language provide evidence for this match.",
-            "conclusion": "The result is supported by the model score and transcript evidence.",
+            "conclusion": "The result is supported by the audio results and transcript evidence.",
         },
         "acoustic_evidence": [{
-            "detected_feature": "ECAPA voice-embedding similarity",
-            "observed_value": "Indian 72.0%; lead 58.0%",
-            "how_it_supports": "The model ranked Indian highest.",
-            "evidence_strength": "Meets validation checks",
+            "detected_feature": "Audio classification result",
+            "observed_value": "Indian scored 72.0%; next label scored 14.0%.",
+            "how_it_supports": "Indian has the clearest lead among the available labels.",
+            "evidence_strength": "Clear lead within the score distribution",
         }],
         "linguistic_evidence": [{
             "detected_feature": "Regional phrase",

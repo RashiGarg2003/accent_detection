@@ -28,13 +28,13 @@ def render_markdown(report: dict) -> str:
         md += [f"- {s}" for s in fx.get("suggestions", [])]
         partial = report.get("partial_result")
         if partial:
-            md += ["", f"_Partial, unvalidated result before the failure: {partial['predicted_accent']} ({partial['confidence']:.0%})_"]
+            md += ["", f"_Partial result: Uncertain; analysis stopped before validation ({partial['confidence']:.0%} leading score)._"]
     else:
         md += [
             "## Final Result",
             "",
-            f"**Predicted accent:** {report['detected_accent']} English",
-            f"**Confidence score:** {report['confidence']:.1%} model score",
+            f"**Predicted accent:** {report['detected_accent']}",
+            f"**Confidence score:** {report['confidence']:.1%}",
             f"**Reliability level:** {report.get('reliability_level', report.get('confidence_level', 'Unknown'))}",
             "",
             "## Confidence Explanation",
@@ -63,7 +63,7 @@ def render_markdown(report: dict) -> str:
             "",
         ]
         md += [
-            f"- **{item['accent']} English** — {item['confidence']:.1%} model score"
+            f"- **{item['accent']}** — {item['confidence']:.1%}; {item.get('rationale', '')}"
             for item in report.get("alternatives", [])
         ] or ["- No alternative accent scores were available."]
         md += ["", "## Quality and Limitations", ""]
