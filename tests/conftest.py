@@ -7,7 +7,7 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from accent_agent.config import get_settings  # noqa: E402
+from configuration.settings import get_settings  # noqa: E402
 
 
 @pytest.fixture()

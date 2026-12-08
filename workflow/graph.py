@@ -11,11 +11,18 @@ from typing import Callable
 
 from langgraph.graph import END, START, StateGraph
 
-from .agents import (classification_agent, critic_agent, error_handler, linguistic_agent,
-                     reporting_agent, speech_agent, video_agent)
-from .agents.context import Deps
-from .errors import PipelineError
-from .state import AccentState, error_dict, step
+from agents import (
+    accent_classification_agent,
+    critic_validation_agent,
+    linguistic_analysis_agent,
+    reporting_agent,
+    speech_to_text_agent,
+    video_processing_agent,
+)
+from common import error_handler
+from common.exceptions import PipelineError
+from schemas.context import Deps
+from workflow.state import AccentState, error_dict, step
 
 log = logging.getLogger(__name__)
 
@@ -55,11 +62,11 @@ def route_after_critic(state: AccentState) -> str:
 
 def build_graph(deps: Deps):
     g = StateGraph(AccentState)
-    g.add_node(N_VIDEO, _wrap(N_VIDEO, video_agent.run, deps))
-    g.add_node(N_SPEECH, _wrap(N_SPEECH, speech_agent.run, deps))
-    g.add_node(N_LING, _wrap(N_LING, linguistic_agent.run, deps))
-    g.add_node(N_CLASS, _wrap(N_CLASS, classification_agent.run, deps))
-    g.add_node(N_CRITIC, _wrap(N_CRITIC, critic_agent.run, deps))
+    g.add_node(N_VIDEO, _wrap(N_VIDEO, video_processing_agent.run, deps))
+    g.add_node(N_SPEECH, _wrap(N_SPEECH, speech_to_text_agent.run, deps))
+    g.add_node(N_LING, _wrap(N_LING, linguistic_analysis_agent.run, deps))
+    g.add_node(N_CLASS, _wrap(N_CLASS, accent_classification_agent.run, deps))
+    g.add_node(N_CRITIC, _wrap(N_CRITIC, critic_validation_agent.run, deps))
     g.add_node(N_REPORT, _wrap(N_REPORT, reporting_agent.run, deps))
     g.add_node(N_ERROR, _wrap(N_ERROR, error_handler.run, deps))
 

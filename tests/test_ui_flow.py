@@ -3,7 +3,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from accent_agent import pipeline
+from workflow import pipeline
 from tests.test_pipeline import FakeLLM, URL, stubs  # noqa: F401  (fixtures + fake)
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")

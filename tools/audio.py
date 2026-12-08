@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ..errors import AudioError
+from common.exceptions import AudioError
 
 
 def ffmpeg_exe() -> str | None:
@@ -23,7 +23,9 @@ def ffmpeg_exe() -> str | None:
 
 
 def _run_ffmpeg(args: list[str]) -> None:
-    exe = ffmpeg_exe()
+    from mcp_integration import mcp_client
+
+    exe = mcp_client.invoke_tool("ffmpeg_exe", {})
     if not exe:
         raise AudioError("ffmpeg was not found. Run `pip install -r requirements.txt` (it includes imageio-ffmpeg) or install ffmpeg.")
     kwargs = {}
@@ -58,6 +60,7 @@ def convert_audio_format(src: Path, dst: Path) -> Path:
 
 
 def audio_duration(path: Path) -> float:
+    """Return the duration of a readable audio file in seconds."""
     import soundfile as sf
 
     try:

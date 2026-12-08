@@ -14,8 +14,8 @@ import httpx
 import ollama
 from pydantic import BaseModel, ValidationError
 
-from .config import Settings, get_settings
-from .errors import LLMError
+from common.exceptions import LLMError
+from configuration.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)

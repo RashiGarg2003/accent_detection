@@ -1,7 +1,7 @@
 import pytest
 
-from accent_agent.tools.audio import (audio_duration, convert_audio_format, describe_acoustics,
-                                      extract_acoustic_features, extract_audio, ffmpeg_exe)
+from tools.audio import (audio_duration, convert_audio_format, describe_acoustics,
+                         extract_acoustic_features, extract_audio, ffmpeg_exe)
 
 
 def test_ffmpeg_available():
@@ -20,7 +20,7 @@ def test_extract_convert_and_features(speech_like_wav, tmp_path):
 
 
 def test_word_timestamps_drive_speech_rate_and_pause_features(speech_like_wav):
-    from accent_agent.tools.audio import extract_acoustic_features
+    from tools.audio import extract_acoustic_features
 
     segments = [{
         "start": 0.0,
@@ -45,7 +45,7 @@ def test_word_timestamps_drive_speech_rate_and_pause_features(speech_like_wav):
 def test_transcriber_requests_and_preserves_word_timestamps(monkeypatch, settings, tmp_path):
     from types import SimpleNamespace
 
-    from accent_agent.tools import transcriber
+    from tools import transcriber
 
     captured = {}
     word = SimpleNamespace(word=" hello", start=0.1, end=0.4)
@@ -70,7 +70,7 @@ def test_max_seconds_trim(speech_like_wav, tmp_path):
 
 def test_missing_audio_track(tmp_path):
     import pytest
-    from accent_agent.errors import AudioError
+    from common.exceptions import AudioError
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"not media" * 500)
     with pytest.raises(AudioError):

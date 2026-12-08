@@ -37,7 +37,7 @@ The workflow follows `docs/architecture.mermaid` exactly.
 | **6. Reporting Agent** | Produces a structured, plain-language report with evidence, alternatives, limitations, and an LLM-written explanation; uses a fallback if explanation generation fails |
 | **Failure handler** | Any agent failure (bad URL, download error, non-English, Ollama down, ...) -> plain-language explanation + fixes -> failure report. Partial results are kept |
 
-**Security layer** (`accent_agent/security.py`): only http/https; only YouTube, Loom or direct media links; blocks
+**Security layer** (`services/security_service.py`): only http/https; only YouTube, Loom or direct media links; blocks
 localhost, private/link-local/cloud-metadata IPs (SSRF), credentials in submitted URLs, and odd ports; re-checks each
 redirect hop for direct media downloads; download size/duration caps; per-run temp folder deleted afterwards. TLS
 certificate verification stays enabled; yt-dlp uses the operating system's trusted certificate store to support
@@ -71,17 +71,18 @@ accent-detection-agent/
 ├── requirements-dev.txt        # + pytest
 ├── .env.example                # copy to .env
 ├── pytest.ini
-├── accent_agent/
-│   ├── config.py               # settings from .env
-│   ├── state.py                # shared LangGraph state
-│   ├── graph.py                # LangGraph workflow (nodes, conditional edges, loops)
-│   ├── pipeline.py             # runs the graph for URLs or uploaded files, DB bookkeeping, cleanup
-│   ├── llm.py                  # local Ollama client + JSON repair
-│   ├── prompts.py  schemas.py  accents.py  lexicon.py  report.py
-│   ├── security.py             # URL validation / SSRF protection
-│   ├── database.py  health.py  errors.py
-│   ├── agents/                 # video, speech, linguistic, classification, critic, reporting, error_handler
-│   └── tools/                  # downloader.py, audio.py, transcriber.py
+├── agents/                     # six analysis agents
+├── tools/                      # low-level media/audio/transcription/classification utilities
+├── mcp_integration/            # separate MCP client and server
+├── workflow/                   # LangGraph graph, pipeline, and state
+├── configuration/              # settings and prompts
+├── schemas/                    # structured models and agent context
+├── services/                   # LLM, security, and health services
+├── reporting/                  # Markdown and PDF report generation
+├── storage/                    # SQLite persistence
+├── resources/                  # accent definitions and linguistic lexicon
+├── common/                     # exceptions, error handling, shared analysis helpers
+├── accent_agent/__init__.py    # retained version metadata
 ├── model/                      # local ECAPA-TDNN checkpoints and hyperparameters
 ├── db/schema.sql               # SQLite schema
 ├── scripts/check_setup.py      # diagnoses your setup

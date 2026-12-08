@@ -8,26 +8,45 @@ import subprocess
 
 import pytest
 
-from accent_agent import pipeline
-from accent_agent.accents import ACCENT_CATEGORIES
-from accent_agent.agents import classification_agent, speech_agent, video_agent
-from accent_agent.agents.reporting_agent import _conflicting_evidence
-from accent_agent.accents import mask_accent_label_mentions
-from accent_agent.database import Database
-from accent_agent.errors import LLMError
-from accent_agent.schemas import (Alternative, Critique, Explanation,
-                                  FailureExplanation, LinguisticAnalysis, LinguisticIndicator)
-from accent_agent.tools.audio import ffmpeg_exe
-from accent_agent.tools.accent_classifier import (
+from agents.reporting_agent import _conflicting_evidence
+from common.exceptions import LLMError
+from mcp_integration import mcp_client
+from resources.accent_definitions import (
+    ACCENT_CATEGORIES,
+    mask_accent_label_mentions,
+)
+from schemas.models import (
+    Alternative,
+    Critique,
+    Explanation,
+    FailureExplanation,
+    LinguisticAnalysis,
+    LinguisticIndicator,
+)
+from storage.database import Database
+from tools.audio import (
+    audio_duration,
+    extract_acoustic_features,
+    extract_audio,
+    convert_audio_format,
+    ffmpeg_exe,
+)
+from tools.accent_classifier import (
     _aggregate_probabilities,
     _cosine_scores_to_probabilities,
 )
-from accent_agent.tools.downloader import DownloadResult
-from accent_agent.tools.transcriber import TranscriptResult
+from workflow import pipeline
 
 TEXT = ("Good morning everyone, please do the needful and revert back to me today itself. "
         "I will be out of station next week so kindly share the files only today, isn't it.")
 URL = "https://www.youtube.com/watch?v=abcdefghijk"
+DOWNLOAD_INTENT = "Obtain the validated media in the run directory while respecting configured limits."
+EXTRACT_INTENT = "Extract the first configured portion of audio from the source to the destination."
+CONVERT_INTENT = "Convert the extracted audio to mono 16 kHz WAV at the destination."
+DURATION_INTENT = "Measure the duration of the converted audio in seconds."
+TRANSCRIBE_INTENT = "Transcribe the audio, retain word timestamps, detect its language, and apply the requested language gate."
+ACOUSTIC_INTENT = "Measure acoustic properties from the audio and any available timestamps."
+CLASSIFY_INTENT = "Classify the supplied audio and return its predicted class and complete score data."
 
 
 def test_model_class_probabilities_map_to_supported_accents():
@@ -108,31 +127,73 @@ class FakeLLM:
             )
         if name == "FailureExplanation":
             return FailureExplanation(explanation="Something failed, plainly.", suggestions=["Try another video"])
+        if name == "MCPToolSelection":
+            request = json.loads(user)
+            arguments = request["provided_arguments"]
+            candidates = [
+                tool
+                for tool in request["available_tools"]
+                if set(arguments).issubset(tool["input_schema"]["properties"])
+                and set(tool["input_schema"].get("required", [])).issubset(arguments)
+            ]
+            if len(candidates) != 1:
+                raise AssertionError(f"Expected one schema match, got {len(candidates)}")
+            return model_cls(tool_name=candidates[0]["name"])
         raise AssertionError(name)
 
 
 @pytest.fixture()
 def stubs(monkeypatch, speech_like_wav):
-    def fake_download(validated, workdir, settings):
+    overrides = {}
+    invoke_for_task = mcp_client.invoke_for_task
+
+    def invoke_with_overrides(llm, intent, arguments, return_type):
+        if intent in overrides:
+            return overrides[intent](arguments)
+        return invoke_for_task(llm, intent, arguments, return_type)
+
+    monkeypatch.setattr(mcp_client, "invoke_for_task", invoke_with_overrides)
+
+    def fake_download(arguments):
+        validated = arguments["validated"]
+        workdir = arguments["workdir"]
         workdir.mkdir(parents=True, exist_ok=True)
         dst = workdir / "media.wav"
         shutil.copy(speech_like_wav, dst)
-        return DownloadResult(dst, "Demo clip", 4.0, validated.kind)
+        return {
+            "path": str(dst),
+            "title": "Demo clip",
+            "duration": 4.0,
+            "source": validated.kind,
+        }
 
-    monkeypatch.setattr(video_agent, "download_media", fake_download)
+    overrides[DOWNLOAD_INTENT] = fake_download
+    overrides[EXTRACT_INTENT] = lambda arguments: extract_audio(
+        arguments["src"], arguments["dst"], arguments["max_seconds"]
+    )
+    overrides[CONVERT_INTENT] = lambda arguments: convert_audio_format(
+        arguments["src"], arguments["dst"]
+    )
+    overrides[DURATION_INTENT] = lambda arguments: audio_duration(arguments["path"])
+    overrides[ACOUSTIC_INTENT] = lambda arguments: extract_acoustic_features(
+        arguments["wav_path"], arguments.get("segments")
+    )
     scores = {accent: 0.0 for accent in ACCENT_CATEGORIES}
     scores.update({
         "American": 0.02, "British": 0.04, "Scottish": 0.01, "Irish": 0.01,
         "Australian": 0.02, "Canadian": 0.02, "Indian": 0.82,
         "South African": 0.01, "Other": 0.05,
     })
-    monkeypatch.setattr(
-        classification_agent,
-        "predict_accent",
-        lambda audio_path, model_dir: ("Indian", 0.82, scores, {"indian": 0.82, "england": 0.1, "us": 0.08}),
+    overrides[CLASSIFY_INTENT] = lambda _arguments: (
+        "Indian", 0.82, scores, {"indian": 0.82, "england": 0.1, "us": 0.08}
     )
-    monkeypatch.setattr(speech_agent, "transcribe",
-                        lambda wav, s, english_only=True: TranscriptResult("en", 0.99, TEXT, [{"start": 0.0, "end": 3.5, "text": TEXT}]))
+    overrides[TRANSCRIBE_INTENT] = lambda _arguments: {
+        "language": "en",
+        "language_probability": 0.99,
+        "text": TEXT,
+        "segments": [{"start": 0.0, "end": 3.5, "text": TEXT}],
+    }
+    return overrides
 
 
 def run(settings, llm, url=URL, uploaded_file=None):
@@ -222,19 +283,15 @@ def test_critic_cannot_lower_classifier_confidence(settings, stubs):
     assert final["report"]["metadata"]["validation_status"] == "validated"
 
 
-def test_diffuse_scores_are_reported_as_uncertain(settings, stubs, monkeypatch):
-    from accent_agent.accents import ACCENT_CATEGORIES
+def test_diffuse_scores_are_reported_as_uncertain(settings, stubs):
+    from resources.accent_definitions import ACCENT_CATEGORIES
 
     competing_score = 0.9 / (len(ACCENT_CATEGORIES) - 1)
     scores = {
         accent: 0.1 if accent == "American" else competing_score
         for accent in ACCENT_CATEGORIES
     }
-    monkeypatch.setattr(
-        classification_agent,
-        "predict_accent",
-        lambda audio_path, model_dir: ("American", 0.1, scores, {"us": 0.1}),
-    )
+    stubs[CLASSIFY_INTENT] = lambda _arguments: ("American", 0.1, scores, {"us": 0.1})
     final, _ = run(settings, FakeLLM(conf=0.01, alternative_confidence=0.8))
     report = final["report"]
     assert report["confidence"] == pytest.approx(0.1)
@@ -249,14 +306,10 @@ def test_diffuse_scores_are_reported_as_uncertain(settings, stubs, monkeypatch):
     assert "Indian" in report["conflicting_evidence_summary"]
 
 
-def test_classifier_labels_are_used_dynamically(settings, stubs, monkeypatch):
+def test_classifier_labels_are_used_dynamically(settings, stubs):
     labels = ["Region A", "Region B", "Region C", "Region D"]
     scores = {"Region A": 0.7, "Region B": 0.15, "Region C": 0.1, "Region D": 0.05}
-    monkeypatch.setattr(
-        classification_agent,
-        "predict_accent",
-        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
-    )
+    stubs[CLASSIFY_INTENT] = lambda _arguments: ("Region A", scores["Region A"], scores, {})
 
     final, _ = run(settings, FakeLLM())
     report = final["report"]
@@ -267,13 +320,9 @@ def test_classifier_labels_are_used_dynamically(settings, stubs, monkeypatch):
     assert set(report["class_scores"]) == set(labels)
 
 
-def test_close_scores_show_uncertain_without_forcing_a_label(settings, stubs, monkeypatch):
+def test_close_scores_show_uncertain_without_forcing_a_label(settings, stubs):
     scores = {"Region A": 0.39, "Region B": 0.36, "Region C": 0.25}
-    monkeypatch.setattr(
-        classification_agent,
-        "predict_accent",
-        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
-    )
+    stubs[CLASSIFY_INTENT] = lambda _arguments: ("Region A", scores["Region A"], scores, {})
 
     final, _ = run(settings, FakeLLM())
     report = final["report"]
@@ -284,13 +333,9 @@ def test_close_scores_show_uncertain_without_forcing_a_label(settings, stubs, mo
     assert "Uncertain" in report["explanation"]["summary"]
 
 
-def test_uncertain_explanation_does_not_promote_a_candidate(settings, stubs, monkeypatch):
+def test_uncertain_explanation_does_not_promote_a_candidate(settings, stubs):
     scores = {"Region A": 0.39, "Region B": 0.36, "Region C": 0.25}
-    monkeypatch.setattr(
-        classification_agent,
-        "predict_accent",
-        lambda audio_path, model_dir: ("Region A", scores["Region A"], scores, {}),
-    )
+    stubs[CLASSIFY_INTENT] = lambda _arguments: ("Region A", scores["Region A"], scores, {})
 
     class CandidateNamingLLM(FakeLLM):
         def chat_json(self, system, user, model_cls, temperature=None):
@@ -360,8 +405,13 @@ def test_invalid_url_goes_to_error_handler(settings, stubs):
     assert Database(settings.database_path).list_runs()[0]["status"] == "failed"
 
 
-def test_non_english_branch(settings, stubs, monkeypatch):
-    monkeypatch.setattr(speech_agent, "transcribe", lambda w, s, english_only=True: TranscriptResult("fr", 0.97))
+def test_non_english_branch(settings, stubs):
+    stubs[TRANSCRIBE_INTENT] = lambda _arguments: {
+        "language": "fr",
+        "language_probability": 0.97,
+        "text": "",
+        "segments": [],
+    }
     final, nodes = run(settings, FakeLLM())
     assert nodes == ["video_processing", "speech_to_text", "error_handler", "reporting"]
     assert final["report"]["error"]["code"] == "NON_ENGLISH"
@@ -395,17 +445,21 @@ def test_explainer_failure_uses_plain_fallback(settings, stubs):
 
 
 def test_download_failure(settings, monkeypatch):
-    from accent_agent.errors import DownloadError
+    from common.exceptions import DownloadError
 
-    def boom(*a, **k):
-        raise DownloadError("Video unavailable")
+    invoke_for_task = mcp_client.invoke_for_task
 
-    monkeypatch.setattr(video_agent, "download_media", boom)
+    def fail_download(llm, intent, arguments, return_type):
+        if intent == DOWNLOAD_INTENT:
+            raise DownloadError("Video unavailable")
+        return invoke_for_task(llm, intent, arguments, return_type)
+
+    monkeypatch.setattr(mcp_client, "invoke_for_task", fail_download)
     final, nodes = run(settings, FakeLLM())
     assert final["report"]["error"]["code"] == "DOWNLOAD_FAILED" and "error_handler" in nodes
 
 
-def test_unexpected_exception_is_contained(settings, stubs, monkeypatch):
-    monkeypatch.setattr(speech_agent, "transcribe", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("kaboom")))
+def test_unexpected_exception_is_contained(settings, stubs):
+    stubs[TRANSCRIBE_INTENT] = lambda _arguments: (_ for _ in ()).throw(RuntimeError("kaboom"))
     final, _ = run(settings, FakeLLM())
     assert final["report"]["error"]["code"] == "UNEXPECTED_ERROR"

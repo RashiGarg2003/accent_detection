@@ -5,13 +5,13 @@ import json
 import re
 from datetime import datetime, timezone
 
-from ..errors import PipelineError
-from ..prompts import EXPLAINER_SYSTEM
-from ..report import render_markdown
-from ..score_analysis import has_clear_lead, ranked_scores
-from ..schemas import Explanation
-from ..state import AccentState, step
-from .context import Deps
+from common.exceptions import PipelineError
+from common.score_analysis import has_clear_lead, ranked_scores
+from configuration.prompts import EXPLAINER_SYSTEM
+from reporting.report_builder import render_markdown
+from schemas.context import Deps
+from schemas.models import Explanation
+from workflow.state import AccentState, step
 
 AGENT = "reporting"
 

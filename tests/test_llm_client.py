@@ -5,10 +5,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from accent_agent.config import get_settings
-from accent_agent.errors import LLMError
-from accent_agent.llm import LocalLlama
-from accent_agent.schemas import Critique
+from common.exceptions import LLMError
+from configuration.settings import get_settings
+from schemas.models import Critique
+from services.llm_service import LocalLlama
 
 
 def make_server(replies, models=("llama3.1:8b",)):

@@ -11,11 +11,11 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from accent_agent.config import get_settings  # noqa: E402
-from accent_agent.database import Database  # noqa: E402
-from accent_agent.health import check_all  # noqa: E402
-from accent_agent.pdf_report import build_complete_report_pdf  # noqa: E402
-from accent_agent.pipeline import SUPPORTED_UPLOAD_EXTENSIONS, run_analysis  # noqa: E402
+from configuration.settings import get_settings  # noqa: E402
+from reporting.pdf_report_generator import build_complete_report_pdf  # noqa: E402
+from services.health_service import check_all  # noqa: E402
+from storage.database import Database  # noqa: E402
+from workflow.pipeline import SUPPORTED_UPLOAD_EXTENSIONS, run_analysis  # noqa: E402
 
 st.set_page_config(page_title="Accent Detection Agent", page_icon="🎙️", layout="wide")
 

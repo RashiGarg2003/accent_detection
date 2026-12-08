@@ -3,12 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..errors import DownloadError, PipelineError
-from ..security import validate_url
-from ..state import AccentState, error_dict, step
-from ..tools.audio import audio_duration, convert_audio_format, extract_audio
-from ..tools.downloader import download_media
-from .context import Deps
+from common.exceptions import DownloadError, PipelineError
+from mcp_integration import mcp_client
+from schemas.context import Deps
+from services.security_service import validate_url
+from workflow.state import AccentState, error_dict, step
 
 AGENT = "video_processing"
 
@@ -31,19 +30,43 @@ def run(state: AccentState, deps: Deps) -> dict:
         else:
             validated = validate_url(state["url"])
             trace.append(step(AGENT, "ok", f"URL accepted ({validated.kind})"))
-            media = download_media(validated, workdir, deps.settings)
-            media_path = media.path
-            media_title = media.title
-            media_duration = media.duration
+            media = mcp_client.invoke_for_task(
+                deps.llm,
+                "Obtain the validated media in the run directory while respecting configured limits.",
+                {"validated": validated, "workdir": workdir, "settings": deps.settings},
+                dict,
+            )
+            media_path = Path(media["path"])
+            media_title = media["title"]
+            media_duration = media["duration"]
             media_kind = validated.kind
-            size_mb = media.path.stat().st_size / 1_048_576
-            trace.append(step(AGENT, "ok", f"Downloaded '{media.title}' ({size_mb:.1f} MB)"))
+            size_mb = media_path.stat().st_size / 1_048_576
+            trace.append(step(AGENT, "ok", f"Downloaded '{media_title}' ({size_mb:.1f} MB)"))
 
-        extracted = extract_audio(media_path, workdir / "extracted.wav", deps.settings.max_audio_seconds)
+        extracted = mcp_client.invoke_for_task(
+            deps.llm,
+            "Extract the first configured portion of audio from the source to the destination.",
+            {
+                "src": media_path,
+                "dst": workdir / "extracted.wav",
+                "max_seconds": deps.settings.max_audio_seconds,
+            },
+            Path,
+        )
         trace.append(step(AGENT, "ok", f"Extracted audio (first {deps.settings.max_audio_seconds}s at most)"))
 
-        wav = convert_audio_format(extracted, workdir / "audio_16k_mono.wav")   # 4. Convert audio format
-        seconds = audio_duration(wav)
+        wav = mcp_client.invoke_for_task(
+            deps.llm,
+            "Convert the extracted audio to mono 16 kHz WAV at the destination.",
+            {"src": extracted, "dst": workdir / "audio_16k_mono.wav"},
+            Path,
+        )
+        seconds = mcp_client.invoke_for_task(
+            deps.llm,
+            "Measure the duration of the converted audio in seconds.",
+            {"path": wav},
+            float,
+        )
         trace.append(step(AGENT, "ok", f"Converted to 16 kHz mono WAV ({seconds:.0f}s)"))
     except PipelineError as exc:
         trace.append(step(AGENT, "error", exc.message))

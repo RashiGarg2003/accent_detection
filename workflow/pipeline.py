@@ -7,11 +7,11 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from .agents.context import Deps
-from .config import Settings, get_settings
-from .database import Database
-from .graph import build_graph
-from .llm import LocalLlama
+from schemas.context import Deps
+from configuration.settings import Settings, get_settings
+from storage.database import Database
+from workflow.graph import build_graph
+from services.llm_service import LocalLlama
 
 log = logging.getLogger(__name__)
 

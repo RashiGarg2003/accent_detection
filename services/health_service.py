@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import importlib
 
-from .config import Settings, get_settings
-from .database import Database
-from .llm import LocalLlama
-from .tools.audio import ffmpeg_exe
+from configuration.settings import Settings, get_settings
+from mcp_integration import mcp_client
+from services.llm_service import LocalLlama
+from storage.database import Database
 
 
 def check_all(settings: Settings | None = None) -> list[dict]:
@@ -23,7 +23,7 @@ def check_all(settings: Settings | None = None) -> list[dict]:
         )
         checks.append({"name": "Llama model", "ok": has, "detail": detail})
 
-    exe = ffmpeg_exe()
+    exe = mcp_client.invoke_tool("ffmpeg_exe", {}, str | None)
     checks.append({"name": "ffmpeg", "ok": bool(exe), "detail": exe or "Not found - run pip install -r requirements.txt"})
 
     for label, module in [("Whisper (faster-whisper)", "faster_whisper"), ("yt-dlp", "yt_dlp"), ("librosa", "librosa"), ("LangGraph", "langgraph")]:

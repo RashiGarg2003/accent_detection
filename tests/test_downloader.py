@@ -3,9 +3,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from accent_agent.errors import DownloadError
-from accent_agent.security import ValidatedURL
-from accent_agent.tools import downloader
+from common.exceptions import DownloadError
+from services.security_service import ValidatedURL
+from tools import downloader
 
 
 def serve(routes):
@@ -46,7 +46,7 @@ def test_html_rejected(settings, tmp_path, local_ok):
 
 def test_size_limit(settings, tmp_path, local_ok, monkeypatch):
     monkeypatch.setenv("MAX_DOWNLOAD_MB", "1")
-    from accent_agent.config import get_settings
+    from configuration.settings import get_settings
     srv = serve({"/a.mp4": (200, {"Content-Type": "video/mp4"}, b"x" * (2 * 1024 * 1024))})
     with pytest.raises(DownloadError, match="limit"):
         downloader.download_media(ValidatedURL(f"http://127.0.0.1:{srv.server_port}/a.mp4", "direct", "x"), tmp_path, get_settings())
@@ -55,8 +55,8 @@ def test_size_limit(settings, tmp_path, local_ok, monkeypatch):
 
 def test_ssrf_redirect_blocked(settings, tmp_path, monkeypatch):
     # real guard: first hop public IP literal can't be reached offline, so simulate redirect target check directly
-    from accent_agent.security import check_redirect_target
-    from accent_agent.errors import InvalidURLError
+    from services.security_service import check_redirect_target
+    from common.exceptions import InvalidURLError
     with pytest.raises(InvalidURLError):
         check_redirect_target("http://169.254.169.254/x.mp4")
 

@@ -5,9 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from accent_agent.config import get_settings  # noqa: E402
-from accent_agent.health import check_all  # noqa: E402
-from accent_agent.llm import LocalLlama  # noqa: E402
+from configuration.settings import get_settings  # noqa: E402
+from services.health_service import check_all  # noqa: E402
+from services.llm_service import LocalLlama  # noqa: E402
 
 
 def main() -> int:

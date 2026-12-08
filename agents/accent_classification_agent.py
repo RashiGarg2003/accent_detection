@@ -1,11 +1,10 @@
 """Agent 4: classify audio directly with the local ECAPA-TDNN model."""
 from __future__ import annotations
 
-from ..errors import AccentModelError
-from ..state import AccentState, error_dict, step
-from ..tools.accent_classifier import predict_accent
-from ..tools.audio import extract_acoustic_features
-from .context import Deps
+from common.exceptions import AccentModelError
+from mcp_integration import mcp_client
+from schemas.context import Deps
+from workflow.state import AccentState, error_dict, step
 
 AGENT = "accent_classification"
 
@@ -20,7 +19,12 @@ def run(state: AccentState, deps: Deps) -> dict:
     acoustic = state.get("acoustic")
     if acoustic is None:                                # computed once, reused on retries
         try:
-            acoustic = extract_acoustic_features(state["audio_path"], state.get("segments"))
+            acoustic = mcp_client.invoke_for_task(
+                deps.llm,
+                "Measure acoustic properties from the audio and any available timestamps.",
+                {"wav_path": state["audio_path"], "segments": state.get("segments")},
+                dict,
+            )
         except Exception as exc:  # noqa: BLE001
             acoustic = {"available": False, "reason": str(exc)}
         if acoustic.get("available"):
@@ -30,8 +34,14 @@ def run(state: AccentState, deps: Deps) -> dict:
             trace.append(step(AGENT, "warn", f"Acoustic analysis unavailable: {acoustic.get('reason')}"))
 
     try:
-        predicted, confidence, scores, model_scores = predict_accent(
-            state["audio_path"], deps.settings.accent_model_dir
+        predicted, confidence, scores, model_scores = mcp_client.invoke_for_task(
+            deps.llm,
+            "Classify the supplied audio and return its predicted class and complete score data.",
+            {
+                "audio_path": state["audio_path"],
+                "model_dir": deps.settings.accent_model_dir,
+            },
+            tuple[str, float, dict[str, float], dict[str, float]],
         )
     except AccentModelError as exc:
         trace.append(step(AGENT, "error", exc.message))

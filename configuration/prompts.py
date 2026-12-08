@@ -1,7 +1,7 @@
 """All prompts sent to the local Llama model."""
 from __future__ import annotations
 
-from .accents import ACCENT_CATEGORIES
+from resources.accent_definitions import ACCENT_CATEGORIES
 
 CATEGORIES_TEXT = ", ".join(ACCENT_CATEGORIES)
 

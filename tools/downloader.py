@@ -7,10 +7,9 @@ from urllib.parse import urlparse, urljoin
 
 import requests
 
-from ..config import Settings
-from ..errors import DownloadError, InvalidURLError
-from ..security import ValidatedURL, check_redirect_target
-from .audio import ffmpeg_exe
+from common.exceptions import DownloadError, InvalidURLError
+from configuration.settings import Settings
+from services.security_service import ValidatedURL, check_redirect_target
 
 MAX_REDIRECTS = 5
 UA = "Mozilla/5.0 (compatible; AccentDetectionAgent/1.0)"
@@ -30,6 +29,7 @@ class DownloadResult:
 
 
 def download_media(validated: ValidatedURL, workdir: Path, settings: Settings) -> DownloadResult:
+    """Download validated media into the working directory using configured limits."""
     workdir.mkdir(parents=True, exist_ok=True)
     if validated.kind == "direct":
         return _download_direct(validated.url, workdir, settings)
@@ -97,7 +97,9 @@ def _download_ytdlp(url: str, workdir: Path, settings: Settings, kind: str) -> D
         "restrictfilenames": True,
         "compat_opts": ["no-certifi"],
     }
-    ffmpeg = ffmpeg_exe()
+    from mcp_integration import mcp_client
+
+    ffmpeg = mcp_client.invoke_tool("ffmpeg_exe", {})
     if ffmpeg:
         opts["ffmpeg_location"] = ffmpeg
     if settings.ytdlp_cookies_file and Path(settings.ytdlp_cookies_file).is_file():

@@ -3,8 +3,8 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from accent_agent.accents import ACCENT_CATEGORIES
-from accent_agent.database import Database
+from resources.accent_definitions import ACCENT_CATEGORIES
+from storage.database import Database
 
 APP = str(Path(__file__).resolve().parent.parent / "app.py")
 

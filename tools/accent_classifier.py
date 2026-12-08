@@ -6,10 +6,10 @@ from functools import lru_cache
 from math import exp, isfinite
 from pathlib import Path
 
-from ..accents import ACCENT_CATEGORIES
-from ..errors import AccentModelError
+from common.exceptions import AccentModelError
+from resources.accent_definitions import ACCENT_CATEGORIES
 
-MODEL_DIR = Path(__file__).resolve().parents[2] / "model"
+MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
 MODEL_LABEL_MAP = {
     "england": "British",
     "us": "American",

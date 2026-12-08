@@ -4,8 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..config import Settings
-from ..database import Database
+from configuration.settings import Settings
+from storage.database import Database
 
 
 @dataclass

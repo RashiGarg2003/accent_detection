@@ -1,4 +1,4 @@
-from accent_agent.database import Database
+from storage.database import Database
 
 
 def test_roundtrip(tmp_path):

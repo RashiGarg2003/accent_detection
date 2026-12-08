@@ -1,7 +1,7 @@
 import pytest
 
-from accent_agent.errors import InvalidURLError
-from accent_agent.security import check_redirect_target, is_public_address, validate_url
+from common.exceptions import InvalidURLError
+from services.security_service import check_redirect_target, is_public_address, validate_url
 
 
 @pytest.mark.parametrize("url,kind", [

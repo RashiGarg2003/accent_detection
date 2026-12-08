@@ -1,90 +1,184 @@
 flowchart TD
-    USER([User]) -->|"Publicly accessible video URL<br/>YouTube, Loom or direct MP4"| INPUT["Input: video URL"]
-    INPUT --> V1
+    USER["User / browser<br/>URL or local audio/video file"]
+    UI["app.py<br/>Streamlit Analyze and History tabs"]
+    SETTINGS["configuration/settings.py<br/>Settings, .env, paths and limits"]
+    HEALTH["services/health_service.py<br/>Ollama, MCP ffmpeg, packages and SQLite checks"]
+    PIPE["workflow/pipeline.py<br/>input checks, run lifecycle, streaming and cleanup"]
+    PIPEFAIL["workflow/pipeline.py<br/>outer failure fallback: PIPELINE_CRASH report"]
+    GRAPH["workflow/graph.py<br/>LangGraph nodes and conditional routes"]
+    RETRYNOTE["workflow/graph.py + agents/critic_validation_agent.py<br/>No edge returns to classification; critique feedback is not consumed"]
+    STATE["workflow/state.py<br/>AccentState; warnings/trace append reducers"]
+    DEPS["schemas/context.py<br/>Deps(settings, llm, db)"]
+    DB["storage/database.py<br/>runs, events, transcript, report/history"]
+    SQL["db/schema.sql<br/>SQLite table definitions"]
 
-    subgraph ORCH["LangGraph orchestration - shared structured state passed between agents"]
+    A1["agents/video_processing_agent.py<br/>Agent 1: validate/download/extract/convert"]
+    A2["agents/speech_to_text_agent.py<br/>Agent 2: transcription and English gate"]
+    A3["agents/linguistic_analysis_agent.py<br/>Agent 3: transcript evidence"]
+    A4["agents/accent_classification_agent.py<br/>Agent 4: acoustic analysis and classifier result"]
+    A5["agents/critic_validation_agent.py<br/>Agent 5: critique and score-based validation"]
+    A6["agents/reporting_agent.py<br/>Agent 6: evidence, reliability and final report"]
+    ERR["common/error_handler.py<br/>failure explanation and suggestions"]
+    EXC["common/exceptions.py<br/>typed pipeline errors"]
+    SCORE["common/score_analysis.py<br/>ranked scores and clear-lead check"]
 
-        subgraph AG1["Agent 1: Video Processing Agent"]
-            V1["Validate URL"] --> V1D{"URL valid and<br/>accessible?"}
-            V1D -->|Yes| V2["Download media"]
-            V2 --> V3["Extract audio"]
-            V3 --> V4["Convert audio format"]
-        end
+    SECURITY["services/security_service.py<br/>URL validation and SSRF/redirect checks"]
+    PROMPTS["configuration/prompts.py<br/>linguistic, critic, explainer and failure prompts"]
+    ACCENTS["resources/accent_definitions.py<br/>labels, normalization and transcript-label masking"]
+    LEXICON["resources/linguistic_lexicon.py<br/>lexical marker scan"]
 
-        subgraph AG2["Agent 2: Speech-to-Text Agent"]
-            S1["Convert audio into text"] --> S2["Generate timestamps"]
-            S2 --> S3["Detect spoken language"]
-            S3 --> S3D{"English speech<br/>detected?"}
-        end
+    MCPCLIENT["mcp_integration/mcp_client.py<br/>official stdio client; list, select and invoke"]
+    MCPSERVER["mcp_integration/mcp_server.py<br/>explicit decorated MCP utility wrappers"]
+    MCPTOOLS["MCP tools registered in mcp_integration/mcp_server.py<br/>ffmpeg_exe · download_media · extract_audio<br/>convert_audio_format · audio_duration · transcribe<br/>extract_acoustic_features · describe_acoustics · predict_accent"]
+    DOWNLOAD["tools/downloader.py<br/>requests for direct links; yt-dlp for YouTube/Loom"]
+    AUDIO["tools/audio.py<br/>ffmpeg processing; librosa acoustic measurements"]
+    TRANSCRIBER["tools/transcriber.py<br/>Faster-Whisper transcription and word timestamps"]
+    CLASSIFIER["tools/accent_classifier.py<br/>local SpeechBrain inference and score mapping"]
+    MODELFILES["model/hyperparams.yaml<br/>model/label_encoder.ckpt<br/>model/embedding_model.ckpt<br/>model/classifier.ckpt"]
+    FFMPEG["ffmpeg executable<br/>system or imageio-ffmpeg"]
+    YTDLP["yt-dlp / requests / public network"]
+    WHISPER["Faster-Whisper runtime<br/>local transcription model"]
+    SPEECHBRAIN["SpeechBrain / PyTorch runtime<br/>local accent model"]
 
-        subgraph AG3["Agent 3: Linguistic Analysis Agent"]
-            L1["Analyze vocabulary,<br/>grammar and regional phrases"] --> L2["Extract linguistic indicators<br/>associated with specific accents"]
-        end
+    LLM["services/llm_service.py<br/>LocalLlama chat_text/chat_json"]
+    OLLAMA["Local Ollama server<br/>OLLAMA_HOST / configured model"]
+    LLMRETRY["services/llm_service.py<br/>chat_json repair attempts; JSON-format fallback"]
+    REPORT["reporting/report_builder.py<br/>structured report to Markdown"]
+    PDF["reporting/pdf_report_generator.py<br/>ReportLab PDF from existing result"]
+    OUTPUT["app.py<br/>rendered report, chart, transcript and downloads"]
+    UIFAIL["app.py<br/>unexpected run_analysis exception: show error and stop Streamlit run"]
+    NOAUTH["Authentication<br/>No login/authentication flow found in the inspected code"]
+    TOOLNOTE["Current tool-use note<br/>describe_acoustics is registered; no six-agent caller was found"]
 
-        subgraph AG4["Agent 4: Accent Classification Agent"]
-            C1["Analyze audio and<br/>transcript features"] --> C2["Predict most likely accent"]
-            C2 --> C3["Generate confidence scores"]
-        end
+    USER -->|"app.py receives a URL or uploaded filename/bytes"| UI
+    UI -->|"app.py calls get_settings()"| SETTINGS
+    SETTINGS -->|"configuration/settings.py returns Settings, ROOT and configured limits"| UI
+    UI -->|"app.py creates Database(settings.database_path) and calls init()"| DB
+    DB -->|"storage/database.py executes db/schema.sql; creates tables if absent"| SQL
+    UI -->|"app.py calls check_all(settings) for the sidebar/re-check button"| HEALTH
+    HEALTH -->|"services/health_service.py calls LocalLlama.ping()/has_model()"| LLM
+    HEALTH -->|"services/health_service.py calls mcp_integration/mcp_client.py invoke_tool(ffmpeg_exe)"| MCPCLIENT
+    HEALTH -->|"services/health_service.py calls Database.init()"| DB
+    HEALTH -->|"services/health_service.py returns named status checks"| UI
 
-        subgraph AG5["Agent 5: Critic / Validation Agent"]
-            R1["Review classification results"] --> R2["Identify conflicting evidence"]
-            R2 --> R3["Suggest alternative<br/>accent hypotheses"]
-            R3 --> R4["Refine confidence scores"]
-            R4 --> R5{"Prediction validated?<br/>evidence consistent and<br/>confidence acceptable"}
-        end
+    UI -->|"app.py calls run_analysis(url, settings, db, on_update, uploaded_file)"| PIPE
+    PIPE -->|"workflow/pipeline.py calls get_settings() only when settings were not supplied"| SETTINGS
+    PIPE -->|"workflow/pipeline.py calls init(), create_run(), finish_run()"| DB
+    PIPE -->|"workflow/pipeline.py constructs LocalLlama(settings) when no LLM was supplied"| LLM
+    PIPE -->|"workflow/pipeline.py builds Deps(settings, llm, db)"| DEPS
+    DEPS -->|"schemas/context.py supplies dependencies to workflow/pipeline.py and workflow/graph.py"| GRAPH
+    PIPE -->|"workflow/pipeline.py calls build_graph(Deps), then graph.stream(initial_state)"| GRAPH
+    PIPE -->|"workflow/pipeline.py validates one input source, upload suffix, nonempty bytes and max_download_mb; invalid input seeds upload_error"| GRAPH
+    PIPE -->|"workflow/pipeline.py seeds URL/upload path, workdir, run_id, attempts=0, warnings and trace; graph.stream uses recursion_limit=60"| GRAPH
+    PIPE -->|"workflow/pipeline.py catches exceptions escaping graph.stream and builds a PIPELINE_CRASH failure report"| PIPEFAIL
+    PIPEFAIL -->|"workflow/pipeline.py cleans the temp directory and persists the fallback result"| DB
+    PIPEFAIL -->|"workflow/pipeline.py returns the fallback state to app.py"| UI
+    GRAPH -->|"workflow/graph.py builds StateGraph(AccentState); consumes the schema/reducers"| STATE
+    EXC -->|"common/exceptions.py defines PipelineError; workflow/graph.py catches it and unexpected exceptions"| GRAPH
 
-        subgraph AG6["Agent 6: Reporting Agent"]
-            P1["Consolidate results<br/>from all agents"] --> P2["Generate final<br/>explainable report"]
-            P2 --> P3["Summarize confidence, evidence<br/>and alternative predictions"]
-        end
+    GRAPH -->|"workflow/graph.py invokes video_processing_agent.run(state, deps)"| A1
+    A1 -->|"success: workflow/graph.py routes onward; returns media/audio fields and trace"| A2
+    A2 -->|"success: workflow/graph.py routes onward; returns transcript, language and timestamped segments"| A3
+    A3 -->|"success: workflow/graph.py routes onward; returns grounded linguistic indicators and lexicon hits"| A4
+    A4 -->|"classifier call succeeds: workflow/graph.py routes onward with scores/acoustic features"| A5
+    A5 -->|"workflow/graph.py route_after_critic() sends results without state.error to reporting, even if unvalidated"| A6
+    ERR -->|"workflow/graph.py always routes the handled failure to reporting"| A6
+    A6 -->|"reporting_agent.py returns report, Markdown, warnings and trace as its node update"| STATE
+    GRAPH -->|"after reporting -> END, graph.stream yields the final state to workflow/pipeline.py"| PIPE
 
-        V4 --> S1
-        S3D -->|Yes| L1
-        L2 --> C1
-        C3 --> R1
-        R5 -->|"Yes: validated"| P1
-        R5 -->|"No: uncertain or conflicting<br/>retry loop: max MAX_CLASSIFICATION_RETRIES, default 2"| C1
+    GRAPH -->|"workflow/graph.py invokes every node as run(state, deps); partial dicts merge into AccentState"| STATE
+    STATE -->|"workflow/state.py defines the shared fields read and updated by all six agents"| A1
+    A1 -->|"video_processing_agent.py returns partial state: media_kind/title/duration, audio_path/seconds"| STATE
+    A2 -->|"speech_to_text_agent.py returns transcript, segments, language/probability and warnings"| STATE
+    A3 -->|"linguistic_analysis_agent.py returns lexicon_hits, linguistic indicators and warnings"| STATE
+    A4 -->|"accent_classification_agent.py returns acoustic, classification, attempts and attempt_history"| STATE
+    A5 -->|"critic_validation_agent.py returns critique, validation status/reason and warnings"| STATE
 
-        ERR["Failure and uncertainty handling<br/>through agent collaboration"]
-    end
+    A1 -->|"upload branch: uses local_media_path and skips URL validation/download; audio work still goes through mcp_integration/mcp_client.py"| MCPCLIENT
+    A1 -->|"agents/video_processing_agent.py URL branch: validate_url(url); returns ValidatedURL or InvalidURLError"| SECURITY
+    A1 -->|"agents/video_processing_agent.py calls mcp_integration/mcp_client.py invoke_for_task(intent, arguments, result_type)"| MCPCLIENT
+    SECURITY -->|"services/security_service.py returns validated URL/kind/host or rejects scheme, host, port, path or private IP"| A1
+    A1 -->|"upload_error or PipelineError becomes state.error; workflow/graph.py routes to error handling"| ERR
 
-    V1D -->|No| ERR
-    S3D -->|"No: non-English or no speech"| ERR
-    V2 -.->|"download or extraction failure"| ERR
-    S1 -.->|"transcription failure"| ERR
-    ERR --> P1
+    A2 -->|"agents/speech_to_text_agent.py requests transcribe(wav_path, settings, english_only=True) through mcp_integration/mcp_client.py"| MCPCLIENT
+    A2 -->|"agents/speech_to_text_agent.py returns NON_ENGLISH for non-English audio or NO_SPEECH for a blank transcript"| ERR
+    A2 -->|"agents/speech_to_text_agent.py saves transcript and segments for run_id"| DB
 
-    OLLAMA[["Local Ollama Llama LLM"]]
-    L1 <-.->|"LLM reasoning"| OLLAMA
-    C2 <-.->|"LLM reasoning"| OLLAMA
-    R3 <-.->|"LLM reasoning"| OLLAMA
-    P2 <-.->|"LLM reasoning"| OLLAMA
+    A3 -->|"agents/linguistic_analysis_agent.py calls scan_lexicon(transcript)"| LEXICON
+    A3 -->|"linguistic_analysis_agent.py normalizes labels and masks label mentions"| ACCENTS
+    A3 -->|"agents/linguistic_analysis_agent.py imports LINGUISTIC_SYSTEM; passes masked/truncated transcript and marker hits"| PROMPTS
+    A3 -->|"agents/linguistic_analysis_agent.py calls deps.llm.chat_json(..., LinguisticAnalysis); returns structured indicators"| LLM
+    A3 -->|"agents/linguistic_analysis_agent.py discards quoted indicators absent from the original transcript"| STATE
+    A3 -->|"PipelineError from linguistic analysis becomes state.error; workflow/graph.py routes to failure handling"| ERR
 
-    DB[("SQLite database<br/>runs, agent events, transcripts<br/>(implementation addition)")]
-    ORCH -.->|"trace events, transcript, final report"| DB
+    A4 -->|"agents/accent_classification_agent.py calls extract_acoustic_features(wav_path, word-timestamp segments)"| MCPCLIENT
+    A4 -->|"agents/accent_classification_agent.py calls predict_accent(audio_path, model_dir); receives label and score maps"| MCPCLIENT
+    A4 -->|"agents/accent_classification_agent.py catches acoustic-call exceptions, records the reason and continues to classification"| STATE
+    A4 -->|"agents/accent_classification_agent.py returns AccentModelError as state.error; workflow/graph.py routes to error handling"| ERR
+    A5 -->|"agents/critic_validation_agent.py imports CRITIC_SYSTEM; passes prediction, scores, transcript, indicators, hits and acoustic data"| PROMPTS
+    A5 -->|"agents/critic_validation_agent.py calls deps.llm.chat_json(..., Critique); result is qualitative feedback/conflicts"| LLM
+    A5 -->|"agents/critic_validation_agent.py calls has_clear_lead(scores); computes validated/unvalidated"| SCORE
+    A5 -->|"agents/critic_validation_agent.py masks accent-label mentions before critique"| ACCENTS
+    SCORE -->|"common/score_analysis.py returns sorted scores and boolean clear-lead result"| A5
+    A5 -->|"agents/critic_validation_agent.py takes alternatives from ranked scores; critic verdict does not set validation status"| STATE
+    A5 -->|"PipelineError from critique generation becomes state.error; workflow/graph.py routes to failure handling"| ERR
+    GRAPH -.->|"workflow/graph.py defines no classifier retry or feedback edge"| RETRYNOTE
 
-    P3 --> OUTPUT
+    A6 -->|"agents/reporting_agent.py imports EXPLAINER_SYSTEM; passes assembled report facts"| PROMPTS
+    A6 -->|"agents/reporting_agent.py calls deps.llm.chat_json(..., Explanation); returns summary/conclusion/caveats"| LLM
+    A6 -->|"LLM failure or disallowed implementation wording: reporting_agent.py uses plain-language fallback"| STATE
+    A6 -->|"agents/reporting_agent.py calls render_markdown(report)"| REPORT
+    REPORT -->|"reporting/report_builder.py returns Markdown string"| A6
+    A6 -->|"agents/reporting_agent.py error branch creates a failed report; includes partial Uncertain result if classification exists"| REPORT
 
-    subgraph OUT["Output: structured accent analysis report"]
-        OUTPUT["Detected accent"]
-        O2["Confidence score"]
-        O3["Supporting evidence"]
-        O4["Alternative accent hypotheses<br/>if applicable"]
-        O5["Explanation of final prediction"]
-        OUTPUT --- O2 --- O3 --- O4 --- O5
-    end
+    LLM -->|"services/llm_service.py sends chat requests and structured JSON schema to local Ollama"| OLLAMA
+    OLLAMA -->|"Ollama returns content; llm_service.py validates it as the requested Pydantic model"| LLM
+    LLM -->|"services/llm_service.py appends a repair prompt and retries invalid JSON up to llm_max_retries; unsupported schema format falls back to JSON mode"| LLMRETRY
+    LLMRETRY -->|"services/llm_service.py retries the same structured chat call"| LLM
+    ERR -->|"common/error_handler.py calls deps.llm.chat_json(..., FailureExplanation) for non-LLM failures"| LLM
+    ERR -->|"common/error_handler.py imports FAILURE_SYSTEM"| PROMPTS
+    ERR -->|"common/error_handler.py uses deterministic fallback text/suggestions for LLM_UNAVAILABLE, LLM_BAD_OUTPUT or explanation-call failure"| STATE
 
-    O5 --> USER_OUT([User receives report])
+    MCPCLIENT -->|"mcp_integration/mcp_client.py starts python -m mcp_integration.mcp_server over stdio; list_tools/call_tool"| MCPSERVER
+    MCPSERVER -->|"mcp_integration/mcp_server.py registers wrappers with @mcp.tool(); input schemas/descriptions are advertised"| MCPTOOLS
+    MCPTOOLS -->|"mcp_integration/mcp_server.py download_media wrapper calls tools/downloader.py with ValidatedURL, workdir and Settings"| DOWNLOAD
+    MCPTOOLS -->|"mcp_integration/mcp_server.py wrappers call tools/audio.py; it measures speech rate, word pauses and usable duration from supplied Faster-Whisper timestamps"| AUDIO
+    MCPTOOLS -->|"mcp_integration/mcp_server.py transcribe wrapper calls tools/transcriber.py with WAV and Settings"| TRANSCRIBER
+    MCPTOOLS -->|"mcp_integration/mcp_server.py predict_accent wrapper calls tools/accent_classifier.py with audio and model directory"| CLASSIFIER
+    DOWNLOAD -->|"tools/downloader.py uses yt-dlp (3 retries) or guarded requests; returns DownloadResult"| YTDLP
+    AUDIO -->|"tools/audio.py runs ffmpeg for media processing and librosa for pitch/energy/spectral features"| FFMPEG
+    TRANSCRIBER -->|"tools/transcriber.py calls Faster-Whisper with VAD and word_timestamps=True"| WHISPER
+    CLASSIFIER -->|"tools/accent_classifier.py loads checkpoints and classifies audio locally"| SPEECHBRAIN
+    CLASSIFIER -->|"tools/accent_classifier.py uses available class labels"| ACCENTS
+    MODELFILES -->|"tools/accent_classifier.py reads label encoder, hyperparameters and checkpoints"| CLASSIFIER
+    MCPCLIENT -->|"mcp_integration/mcp_client.py filters compatible schemas, asks deps.llm for one exact tool name"| LLM
+    LLM -->|"services/llm_service.py returns schema-validated MCPToolSelection to mcp_integration/mcp_client.py"| MCPCLIENT
+    MCPSERVER -->|"mcp_integration/mcp_server.py returns serialized result; wraps utility exceptions as ToolError payloads"| MCPCLIENT
+    MCPCLIENT -->|"mcp_integration/mcp_client.py decodes result/error and validates return_type; returns to requesting agent"| A1
+    MCPCLIENT -->|"mcp_integration/mcp_client.py returns TranscriptResult fields to requesting agent"| A2
+    MCPCLIENT -->|"mcp_integration/mcp_client.py returns acoustic dict/classification tuple to requesting agent"| A4
+    AUDIO -->|"tools/audio.py resolves the ffmpeg executable through mcp_integration/mcp_client.py"| MCPCLIENT
+    DOWNLOAD -->|"tools/downloader.py can request ffmpeg_exe through mcp_integration/mcp_client.py for yt-dlp"| MCPCLIENT
+    MCPTOOLS -.->|"mcp_integration/mcp_server.py registers this wrapper; current workflow has no caller"| TOOLNOTE
 
-    classDef documented fill:#EEEDFE,stroke:#534AB7,color:#26215C
-    classDef decision fill:#FAEEDA,stroke:#854F0B,color:#412402
-    classDef llm fill:#E1F5EE,stroke:#0F6E56,color:#04342C
-    classDef io fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    classDef err fill:#FCEBEB,stroke:#A32D2D,color:#501313
+    GRAPH -->|"workflow/graph.py _wrap logs each node trace entry"| DB
+    PIPE -->|"finally: workflow/pipeline.py removes per-run temp directory and calls finish_run()"| DB
+    DB -->|"storage/database.py persists runs, agent_events, transcripts and report JSON/Markdown"| SQL
+    PIPE -->|"workflow/pipeline.py returns final state and run_id"| UI
+    PIPE -->|"on_update callback streams node deltas/trace to app.py during graph execution"| UI
+    UI -->|"app.py renders report, Plotly scores, transcript, trace, JSON and Markdown downloads"| OUTPUT
+    UI -->|"app.py calls build_complete_report_pdf(report, segments, trace); no workflow rerun"| PDF
+    PDF -->|"reporting/pdf_report_generator.py returns PDF bytes with score chart, transcript and technical details"| UI
+    UI -->|"app.py History tab calls list_runs/get_run_bundle/delete_run; selected saved result is rendered/downloaded"| DB
+    OUTPUT -->|"app.py displays completed or failed result and provides the PDF/JSON/Markdown download buttons"| USER
 
-    class V1,V2,V3,V4,S1,S2,S3,L1,L2,C1,C2,C3,R1,R2,R3,R4,P1,P2,P3 documented
-    class V1D,S3D,R5 decision
-    class OLLAMA llm
-    class USER,INPUT,OUTPUT,O2,O3,O4,O5,USER_OUT io
-    class ERR err
-    class DB io
+    UI -->|"app.py catches exceptions escaping run_analysis and stops the current Streamlit run"| UIFAIL
+
+    classDef boundary fill:#EFF6FF,stroke:#2563EB,color:#111827
+    classDef agent fill:#ECFDF5,stroke:#059669,color:#111827
+    classDef external fill:#F3F4F6,stroke:#6B7280,color:#111827
+    classDef failure fill:#FEF2F2,stroke:#DC2626,color:#111827
+    class UI,PIPE,GRAPH,STATE,DEPS,DB,SQL,SETTINGS,HEALTH boundary
+    class A1,A2,A3,A4,A5,A6 agent
+    class OLLAMA,FFMPEG,YTDLP,WHISPER,SPEECHBRAIN,USER external
+    class ERR,EXC,NOAUTH failure

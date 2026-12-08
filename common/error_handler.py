@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 
-from ..errors import PipelineError
-from ..prompts import FAILURE_SYSTEM
-from ..schemas import FailureExplanation
-from ..state import AccentState, step
-from .context import Deps
+from common.exceptions import PipelineError
+from configuration.prompts import FAILURE_SYSTEM
+from schemas.context import Deps
+from schemas.models import FailureExplanation
+from workflow.state import AccentState, step
 
 AGENT = "error_handler"
 

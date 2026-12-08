@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 import re
 
-from ..accents import mask_accent_label_mentions, normalize_accent
-from ..errors import PipelineError
-from ..lexicon import scan_lexicon
-from ..prompts import CATEGORIES_TEXT, LINGUISTIC_SYSTEM
-from ..schemas import LinguisticAnalysis
-from ..state import AccentState, error_dict, step
-from .context import Deps, truncate_text
+from common.exceptions import PipelineError
+from configuration.prompts import CATEGORIES_TEXT, LINGUISTIC_SYSTEM
+from resources.accent_definitions import mask_accent_label_mentions, normalize_accent
+from resources.linguistic_lexicon import scan_lexicon
+from schemas.context import Deps, truncate_text
+from schemas.models import LinguisticAnalysis
+from workflow.state import AccentState, error_dict, step
 
 AGENT = "linguistic_analysis"
 

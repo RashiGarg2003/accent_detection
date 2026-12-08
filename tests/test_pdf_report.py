@@ -1,5 +1,5 @@
-from accent_agent.accents import ACCENT_CATEGORIES
-from accent_agent.pdf_report import build_complete_report_pdf
+from reporting.pdf_report_generator import build_complete_report_pdf
+from resources.accent_definitions import ACCENT_CATEGORIES
 
 
 def test_complete_report_pdf_contains_current_result_and_transcript():

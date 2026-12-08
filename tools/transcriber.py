@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from ..config import Settings
-from ..errors import TranscriptionError
+from common.exceptions import TranscriptionError
+from configuration.settings import Settings
 
 
 @dataclass

@@ -17,7 +17,7 @@ import socket
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from .errors import InvalidURLError
+from common.exceptions import InvalidURLError
 
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"}
 LOOM_HOSTS = {"loom.com", "www.loom.com"}

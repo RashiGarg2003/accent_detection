@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import json
 
-from ..accents import mask_accent_label_mentions
-from ..errors import PipelineError
-from ..prompts import CRITIC_SYSTEM
-from ..score_analysis import has_clear_lead, ranked_scores
-from ..schemas import Critique
-from ..state import AccentState, error_dict, step
-from .context import Deps, truncate_text
+from common.exceptions import PipelineError
+from common.score_analysis import has_clear_lead, ranked_scores
+from configuration.prompts import CRITIC_SYSTEM
+from resources.accent_definitions import mask_accent_label_mentions
+from schemas.context import Deps, truncate_text
+from schemas.models import Critique
+from workflow.state import AccentState, error_dict, step
 
 AGENT = "critic_validation"
 
