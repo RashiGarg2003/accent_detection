@@ -48,7 +48,7 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
             st.markdown("**What you can try**\n" + "\n".join(f"- {s}" for s in fx["suggestions"]))
         partial = report.get("partial_result")
         if partial:
-            st.info(f"Partial result: **Uncertain**; validation did not finish ({partial['confidence']:.0%} leading score).")
+            st.info(f"Partial result: **Uncertain**; validation did not finish ({partial['confidence']:.1%} leading score).")
     else:
         ex = report.get("explanation", {})
         is_uncertain = (
@@ -64,7 +64,7 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
         with st.container(border=True):
             c1, c2, c3 = st.columns(3)
             c1.metric("Predicted accent", "Uncertain" if is_uncertain else report["detected_accent"])
-            c2.metric("Confidence score", f"{report['confidence']:.0%}")
+            c2.metric("Confidence score", f"{report['confidence']:.1%}")
             c3.metric("Reliability level", reliability)
             if is_uncertain:
                 st.warning("Uncertain")
@@ -138,7 +138,6 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
                         st.caption(f"{'Possible label' if is_uncertain else 'Alternative'} #{index}")
                         st.markdown(f"**{item['accent']}**")
                         st.metric("Relative score", f"{item['confidence']:.1%}")
-                        st.caption(item.get("rationale", ""))
         else:
             st.write("No alternative scores were available.")
 
@@ -200,6 +199,9 @@ def render_report(report: dict, segments: list[dict], trace: list[dict], chart_k
 
         st.subheader("Quality and Limitations")
         with st.container(border=True):
+            for item in report.get("audio_details", []):
+                detail = f" {item['detail']}" if item.get("detail") else ""
+                st.markdown(f"- **{item['label']}:** {item['value']}.{detail}")
             for item in report.get("quality_and_limitations", []):
                 st.markdown(f"- {item}")
 

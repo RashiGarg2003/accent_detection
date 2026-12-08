@@ -10,10 +10,12 @@ Find vocabulary, grammar patterns and regional phrases that are evidence for a r
 Rules:
 - Quote evidence EXACTLY as it appears in the transcript. Never invent or paraphrase quotes.
 - The transcript came from speech recognition, so its SPELLING is normalised: do not use spelling (colour/color) as evidence.
-- Ignore statements that name or claim an accent (for example, "I have a British accent"); they are not evidence about pronunciation.
+- Ignore any statement that names or claims an accent; self-reported labels do not establish how the speech sounds.
 - Only use these accent labels: {CATEGORIES_TEXT}.
 - If there is little or no evidence, return an empty indicators list and say so in the summary. Do not guess.
-- Return only accent-distinguishing language patterns; omit weak or generic observations.
+- Do not treat ordinary words, greetings, common phrases, or generic discourse markers as accent evidence.
+- Rule-based marker hits are leads only. Include one only when the surrounding transcript clearly shows a distinctive regional use.
+- Return only clear, accent-distinguishing vocabulary or grammar patterns; omit weak, generic, or uncertain observations.
 - strength: strong = highly characteristic phrase/grammar; moderate = typical but shared; weak = faint hint."""
 
 CRITIC_SYSTEM = f"""You are a sceptical reviewer (critic) of an accent classification.
@@ -33,9 +35,11 @@ Use short, clear sentences and only the supplied facts. Do not decide or change 
 The simple explanation must:
 - clearly say "Uncertain" when that is the reported result; do not present a leading possibility as a confirmed prediction;
 - state whether the supplied evidence comes from audio classification results, transcript analysis, both, or neither;
-- describe only listed evidence, using transcript examples exactly as supplied.
-Keep this short and understandable. Do not repeat scores or list alternatives already shown elsewhere.
-The conclusion should be one concise paragraph summarizing the reported result, supplied evidence, and limitations.
+- explain the actual listed observations and how much they support the result;
+- use transcript examples exactly as supplied and do not treat common words or phrases as accent evidence;
+- explain how the listed duration, silence, clarity, noise, and transcript-quality details affect confidence.
+Write a detailed but readable explanation and conclusion, using short sentences. Do not repeat alternatives or add unsupported measurements.
+The conclusion should clearly summarize the result, the strongest real evidence, any competing clues, and the limitations.
 Do not invent accent traits, pronunciation examples, audio-quality findings, or evidence.
 Do not mention implementation details, architecture, model names, embeddings, logits, or technical methods.
 Return JSON fields "summary", "conclusion", and "caveats"."""

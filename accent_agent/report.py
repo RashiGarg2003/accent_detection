@@ -28,7 +28,7 @@ def render_markdown(report: dict) -> str:
         md += [f"- {s}" for s in fx.get("suggestions", [])]
         partial = report.get("partial_result")
         if partial:
-            md += ["", f"_Partial result: Uncertain; analysis stopped before validation ({partial['confidence']:.0%} leading score)._"]
+            md += ["", f"_Partial result: Uncertain; analysis stopped before validation ({partial['confidence']:.1%} leading score)._"]
     else:
         md += [
             "## Final Result",
@@ -67,6 +67,11 @@ def render_markdown(report: dict) -> str:
             for item in report.get("alternatives", [])
         ] or ["- No alternative accent scores were available."]
         md += ["", "## Quality and Limitations", ""]
+        md += [
+            f"- **{item['label']}:** {item['value']}"
+            + (f". {item['detail']}" if item.get("detail") else "")
+            for item in report.get("audio_details", [])
+        ]
         md += [f"- {item}" for item in report.get("quality_and_limitations", [])]
         md += [
             "",

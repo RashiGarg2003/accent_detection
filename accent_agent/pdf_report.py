@@ -312,6 +312,12 @@ def build_complete_report_pdf(report: dict, segments: list[dict], trace: list[di
         story.append(_score_chart(report, doc.width, styles))
 
         _append_section(story, "Quality and Limitations", styles)
+        for item in report.get("audio_details", []):
+            story.append(Paragraph(
+                f"<b>{_text(item['label'])}:</b> {_text(item['value'])}"
+                + (f". {_text(item['detail'])}" if item.get("detail") else ""),
+                styles["BodyText"],
+            ))
         for item in report.get("quality_and_limitations", []):
             story.append(Paragraph(f"• {_text(item)}", styles["BodyText"]))
 

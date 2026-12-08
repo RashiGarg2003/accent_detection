@@ -38,6 +38,8 @@ def test_word_timestamps_drive_speech_rate_and_pause_features(speech_like_wav):
     assert features["long_pause_count"] == 1
     assert features["word_pause_ratio"] == pytest.approx(0.367, abs=0.01)
     assert features["speaking_rate_wpm"] == pytest.approx(189, abs=1)
+    assert features["usable_speech_duration_source"] == "word_timestamps"
+    assert features["usable_speech_duration_s"] == pytest.approx(0.9)
 
 
 def test_transcriber_requests_and_preserves_word_timestamps(monkeypatch, settings, tmp_path):

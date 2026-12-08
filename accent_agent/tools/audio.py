@@ -66,6 +66,21 @@ def audio_duration(path: Path) -> float:
         raise AudioError(f"Cannot read the converted audio: {exc}")
 
 
+def _interval_union_duration(intervals: list[tuple[float, float]]) -> float:
+    if not intervals:
+        return 0.0
+    ordered = sorted(intervals)
+    total = 0.0
+    active_start, active_end = ordered[0]
+    for start, end in ordered[1:]:
+        if start <= active_end:
+            active_end = max(active_end, end)
+        else:
+            total += active_end - active_start
+            active_start, active_end = start, end
+    return total + active_end - active_start
+
+
 def _word_timing_features(segments: list[dict]) -> dict:
     words = []
     for segment in segments:
@@ -77,12 +92,19 @@ def _word_timing_features(segments: list[dict]) -> dict:
             if end >= start:
                 words.append((start, end))
     words.sort()
-    if len(words) < 2:
+    if not words:
         return {}
+
+    features = {
+        "usable_speech_duration_s": round(_interval_union_duration(words), 2),
+        "usable_speech_duration_source": "word_timestamps",
+    }
+    if len(words) < 2:
+        return features
 
     span = words[-1][1] - words[0][0]
     if span <= 0:
-        return {}
+        return features
     pause_gaps = [
         max(0.0, current[0] - previous[1])
         for previous, current in zip(words, words[1:])
@@ -90,11 +112,11 @@ def _word_timing_features(segments: list[dict]) -> dict:
     long_pauses = [gap for gap in pause_gaps if gap >= 0.25]
     pause_duration = sum(long_pauses)
     active_duration = max(0.0, span - pause_duration)
-    features = {
+    features.update({
         "word_pause_ratio": round(min(1.0, pause_duration / span), 3),
         "long_pause_count": len(long_pauses),
         "long_pause_mean_s": round(pause_duration / len(long_pauses), 2) if long_pauses else 0.0,
-    }
+    })
     if active_duration > 0:
         features["speaking_rate_wpm"] = round(len(words) / active_duration * 60, 0)
     return features
@@ -148,11 +170,22 @@ def extract_acoustic_features(wav_path: Path | str, segments: list[dict] | None 
             result.update(timing)
             result["speaking_rate_source"] = "word_timestamps"
         else:
-            words = sum(len(s.get("text", "").split()) for s in segments)
-            speech_time = sum(max(0.0, s["end"] - s["start"]) for s in segments)
-            if speech_time > 1:
-                result["speaking_rate_wpm"] = round(words / speech_time * 60, 0)
-                result["speaking_rate_source"] = "segment_timestamps"
+            intervals = []
+            for segment in segments:
+                try:
+                    start, end = float(segment["start"]), float(segment["end"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if end >= start:
+                    intervals.append((start, end))
+            speech_time = _interval_union_duration(intervals)
+            if speech_time > 0:
+                result["usable_speech_duration_s"] = round(speech_time, 2)
+                result["usable_speech_duration_source"] = "segment_timestamps"
+                words = sum(len(segment.get("text", "").split()) for segment in segments)
+                if speech_time > 1:
+                    result["speaking_rate_wpm"] = round(words / speech_time * 60, 0)
+                    result["speaking_rate_source"] = "segment_timestamps"
     return result
 
 

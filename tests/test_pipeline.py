@@ -57,21 +57,20 @@ def test_conflicting_evidence_uses_transcript_grounded_alternatives():
             "indicators": [
                 {
                     "evidence": "isn't it",
-                    "associated_accents": ["Indian", "British"],
-                    "strength": "moderate",
+                    "associated_accents": ["Region A", "Region B"],
+                    "strength": "strong",
                 }
             ]
         },
         "lexicon_hits": [
-            {"accent": "Irish", "note": "a regional phrase", "count": 1}
+            {"accent": "Region C", "note": "a common phrase", "count": 1}
         ],
     }
 
-    evidence = _conflicting_evidence(state, "Indian")
+    evidence = _conflicting_evidence(state, "Region A")
 
-    assert len(evidence) == 2
-    assert "isn't it" in evidence[0] and "British" in evidence[0]
-    assert "Irish" in evidence[1]
+    assert len(evidence) == 1
+    assert "isn't it" in evidence[0] and "Region B" in evidence[0]
 
 
 def test_explicit_accent_claims_are_masked():
@@ -152,7 +151,8 @@ def test_happy_path(settings, stubs):
     assert rep["metadata"]["validation_status"] == "validated" and rep["metadata"]["attempts"] == 1
     assert nodes == ["video_processing", "speech_to_text", "linguistic_analysis", "accent_classification", "critic_validation", "reporting"]
     types = {e["type"] for e in rep["supporting_evidence"]}
-    assert {"linguistic", "lexical", "acoustic"} <= types
+    assert {"linguistic", "acoustic"} <= types
+    assert "lexical" not in types
     assert "reasoning" not in types
     assert rep["evidence_basis"] == "audio classification and transcript evidence"
     assert rep["explanation"]["summary"] == "Because of the phrases."
@@ -161,6 +161,16 @@ def test_happy_path(settings, stubs):
     visible_report = final["report_markdown"].split("<details>", 1)[0].casefold()
     assert all(term not in visible_report for term in ("ecapa", "embedding", "logit", "model score"))
     assert len(rep["class_scores"]) == len(ACCENT_CATEGORIES)
+    audio_details = {item["label"]: item["value"] for item in rep["audio_details"]}
+    assert audio_details["Total duration"] != "Not measured"
+    assert audio_details["Analyzed duration"] != "Not measured"
+    assert "segment timestamps" in audio_details["Usable speech duration"]
+    assert audio_details["Language detected"].startswith("English")
+    assert audio_details["Silence / low-energy audio"].endswith("estimated low-energy / silence")
+    assert audio_details["Recording clarity"] == "Not measured"
+    assert audio_details["Background noise"] == "Not measured"
+    assert audio_details["Number of speakers"] == "Not measured"
+    assert audio_details["Transcription quality"] == "Not measured"
     assert len(rep["acoustic_evidence"]) == 1
     assert rep["linguistic_evidence"]
     for evidence in rep["supporting_evidence"]:

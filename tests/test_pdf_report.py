@@ -40,6 +40,17 @@ def test_complete_report_pdf_contains_current_result_and_transcript():
             "12 seconds of audio were analyzed.",
             "Background noise was not directly measured.",
         ],
+        "audio_details": [
+            {"label": "Total duration", "value": "12.0 sec"},
+            {"label": "Analyzed duration", "value": "12.0 sec"},
+            {"label": "Usable speech duration", "value": "9.4 sec"},
+            {"label": "Language detected", "value": "English"},
+            {"label": "Recording clarity", "value": "Not measured"},
+            {"label": "Background noise", "value": "Not measured"},
+            {"label": "Silence / low-energy audio", "value": "21% estimated low-energy / silence"},
+            {"label": "Number of speakers", "value": "Not measured"},
+            {"label": "Transcription quality", "value": "Not measured"},
+        ],
         "metadata": {
             "validation_status": "validated",
             "validation_reason": "Score and separation checks passed.",
